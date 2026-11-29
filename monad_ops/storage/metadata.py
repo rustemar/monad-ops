@@ -31,6 +31,22 @@ class _MetadataMixin:
             (key, value, int(time.time())),
         )
 
+    def get_epoch_position(self) -> tuple[str | None, str | None]:
+        """Read the epoch and its first observed sequence from one SQLite snapshot."""
+        with self._lock:
+            row = self._conn.execute(
+                """SELECT (SELECT value FROM meta WHERE key = 'epoch_current'),
+                          (SELECT value FROM meta WHERE key = 'epoch_current_first_seq')"""
+            ).fetchone()
+        return row[0], row[1]
+
+    def put_epoch_position(self, epoch: int, first_seq: int) -> None:
+        """Commit the two metadata rows together, including on an epoch rollover."""
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            self._put_meta_in_txn("epoch_current", str(epoch))
+            self._put_meta_in_txn("epoch_current_first_seq", str(first_seq))
+
     def maintenance_window(self) -> tuple[float | None, float | None]:
         """(since, until) of the alert-delivery maintenance window, epoch seconds."""
         from monad_ops.alerts.sink import (

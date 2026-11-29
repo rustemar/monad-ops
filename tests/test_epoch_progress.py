@@ -10,7 +10,85 @@ blocks_in already overrun, leaving the bar pegged at 100% indefinitely.
 
 from __future__ import annotations
 
+import pytest
+
 from monad_ops.state import State
+from monad_ops.storage import Storage
+
+
+def test_interrupted_epoch_rollover_keeps_previous_pair_after_reopen(tmp_path):
+    path = tmp_path / "epochs.db"
+    storage = Storage(path)
+    state = State(storage=storage)
+    state.observe_epoch(9, 801)
+    state.observe_epoch(9, 900)
+    storage._conn.execute("""
+        CREATE TRIGGER fail_first_seq BEFORE INSERT ON meta
+        WHEN NEW.key = 'epoch_current_first_seq'
+        BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END
+    """)
+    state.observe_epoch(10, 901)
+    assert state._epoch_progress()[:2] == (10, 1)
+    storage.close()
+
+    reopened = Storage(path)
+    try:
+        restored = State(storage=reopened)
+        restored.bootstrap_carried_epoch_length()
+        assert (restored._carried_current_epoch, restored._carried_current_first_seq) == (9, 801)
+        reopened._conn.execute("DROP TRIGGER fail_first_seq")
+        restored.observe_epoch(10, 902)
+        assert restored._epoch_progress()[:2] == (10, 1)
+        restored.observe_epoch_history([(901, 10)], complete=True)
+        assert restored._epoch_progress()[:2] == (10, 2)
+        assert reopened.get_meta("epoch_current") == "10"
+        assert reopened.get_meta("epoch_current_first_seq") == "901"
+    finally:
+        reopened.close()
+
+
+@pytest.mark.parametrize(("epoch", "first"), [
+    ("10", None), (None, "901"), ("10", "invalid"), ("0", "901"),
+])
+def test_incomplete_legacy_epoch_position_allows_fresh_seed(tmp_path, epoch, first):
+    storage = Storage(tmp_path / "epochs.db")
+    try:
+        storage.put_meta("epoch_typical_length", "100")
+        if epoch is not None:
+            storage.put_meta("epoch_current", epoch)
+        if first is not None:
+            storage.put_meta("epoch_current_first_seq", first)
+        state = State(storage=storage)
+        state.bootstrap_carried_epoch_length()
+        assert state._carried_current_epoch is None
+        assert state._carried_current_first_seq is None
+        state.observe_epoch(10, 902)
+        assert state._epoch_progress()[:3] == (10, 1, 100)
+    finally:
+        storage.close()
+
+
+def test_earlier_first_sequence_retried_after_failed_write(tmp_path, monkeypatch):
+    storage = Storage(tmp_path / "epochs.db")
+    try:
+        # A complete pair written by a previous release.
+        storage.put_meta("epoch_current", "10")
+        storage.put_meta("epoch_current_first_seq", "905")
+        state = State(storage=storage)
+        state.bootstrap_carried_epoch_length()
+        state.observe_epoch(10, 910)
+        assert state._epoch_progress()[:2] == (10, 6)
+        with monkeypatch.context() as patch:
+            def fail_write(*args):
+                raise OSError("simulated write failure")
+            patch.setattr(storage, "put_epoch_position", fail_write)
+            state.observe_epoch_history([(901, 10)], complete=True)
+        assert state._epoch_progress()[:2] == (10, 10)
+        assert storage.get_epoch_position() == ("10", "905")
+        state.observe_epoch(10, 911)
+        assert storage.get_epoch_position() == ("10", "901")
+    finally:
+        storage.close()
 
 
 def test_no_epochs_returns_all_none() -> None:
@@ -131,10 +209,8 @@ def test_observe_epoch_persists_typical_to_meta() -> None:
     # Single epoch — no bracketing, but current_epoch + first_seq are
     # still persisted (they're independent of typical_length).
     s.observe_epoch(epoch=556, seq_num=27_800_000)
-    written_so_far = {c.args[0] for c in storage.put_meta.call_args_list}
-    assert "epoch_typical_length" not in written_so_far  # no bracketing yet
-    assert "epoch_current" in written_so_far
-    assert "epoch_current_first_seq" in written_so_far
+    storage.put_meta.assert_not_called()  # no bracketing yet
+    storage.put_epoch_position.assert_called_once_with(556, 27_800_000)
     # Add bracketing context.
     s.observe_epoch(epoch=556, seq_num=27_849_876)
     s.observe_epoch(epoch=557, seq_num=27_849_877)
@@ -155,12 +231,8 @@ def test_bootstrap_carried_epoch_length_loads_from_meta() -> None:
     from unittest.mock import MagicMock
 
     storage = MagicMock()
-    # Keyed lookup so each meta key returns its own value.
-    storage.get_meta.side_effect = lambda k: {
-        "epoch_typical_length": "50042",
-        "epoch_current": "589",
-        "epoch_current_first_seq": "29404927",
-    }.get(k)
+    storage.get_meta.return_value = "50042"
+    storage.get_epoch_position.return_value = ("589", "29404927")
     s = State(storage=storage)
     assert s._carried_typical_length is None
     s.bootstrap_carried_epoch_length()
@@ -169,7 +241,8 @@ def test_bootstrap_carried_epoch_length_loads_from_meta() -> None:
     assert s._carried_current_first_seq == 29_404_927
 
     # All meta missing → no-op on each field.
-    storage.get_meta.side_effect = lambda k: None
+    storage.get_meta.return_value = None
+    storage.get_epoch_position.return_value = (None, None)
     s2 = State(storage=storage)
     s2.bootstrap_carried_epoch_length()
     assert s2._carried_typical_length is None
@@ -177,7 +250,8 @@ def test_bootstrap_carried_epoch_length_loads_from_meta() -> None:
     assert s2._carried_current_first_seq is None
 
     # Garbage values → no-op (don't crash, don't poison).
-    storage.get_meta.side_effect = lambda k: "not-an-int"
+    storage.get_meta.return_value = "not-an-int"
+    storage.get_epoch_position.return_value = ("not-an-int", "not-an-int")
     s3 = State(storage=storage)
     s3.bootstrap_carried_epoch_length()
     assert s3._carried_typical_length is None
@@ -223,9 +297,4 @@ def test_observe_epoch_persists_current_epoch_and_first_seq() -> None:
     s = State(storage=storage)
     s.observe_epoch(epoch=589, seq_num=29_404_927)
     s.observe_epoch(epoch=589, seq_num=29_452_500)
-    # Both keys must have been written.
-    written = {
-        c.args[0]: c.args[1] for c in storage.put_meta.call_args_list
-    }
-    assert written.get("epoch_current") == "589"
-    assert written.get("epoch_current_first_seq") == "29404927"
+    storage.put_epoch_position.assert_called_once_with(589, 29_404_927)

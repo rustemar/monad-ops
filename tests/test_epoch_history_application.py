@@ -22,6 +22,13 @@ class MetaStore:
         self.writes.append((key, value))
         self.values[key] = value
 
+    def get_epoch_position(self):
+        return self.values.get("epoch_current"), self.values.get("epoch_current_first_seq")
+
+    def put_epoch_position(self, epoch, first_seq):
+        self.put_meta("epoch_current", str(epoch))
+        self.put_meta("epoch_current_first_seq", str(first_seq))
+
 
 def make_state(carried=100):
     store = MetaStore(carried)

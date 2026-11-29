@@ -331,15 +331,10 @@ class State:
                         "epoch_typical_length", str(live_typical)
                     )
                     self._persisted_typical_length = live_typical
-                if current_epoch != self._persisted_current_epoch:
-                    self._storage.put_meta(
-                        "epoch_current", str(current_epoch)
-                    )
+                if (current_epoch != self._persisted_current_epoch
+                        or current_first_seq != self._persisted_current_first_seq):
+                    self._storage.put_epoch_position(current_epoch, current_first_seq)
                     self._persisted_current_epoch = current_epoch
-                if current_first_seq != self._persisted_current_first_seq:
-                    self._storage.put_meta(
-                        "epoch_current_first_seq", str(current_first_seq)
-                    )
                     self._persisted_current_first_seq = current_first_seq
             except Exception:
                 # Persistence is best-effort; in-memory state is the
@@ -367,8 +362,7 @@ class State:
         if self._storage is None:
             return
         raw_typical = self._storage.get_meta("epoch_typical_length")
-        raw_epoch = self._storage.get_meta("epoch_current")
-        raw_first_seq = self._storage.get_meta("epoch_current_first_seq")
+        raw_epoch, raw_first_seq = self._storage.get_epoch_position()
 
         carried_typical: int | None = None
         carried_epoch: int | None = None
@@ -380,18 +374,11 @@ class State:
                     carried_typical = v
             except ValueError:
                 pass
-        if raw_epoch is not None:
+        if raw_epoch is not None and raw_first_seq is not None:
             try:
-                v = int(raw_epoch)
-                if v > 0:
-                    carried_epoch = v
-            except ValueError:
-                pass
-        if raw_first_seq is not None:
-            try:
-                v = int(raw_first_seq)
-                if v > 0:
-                    carried_first_seq = v
+                epoch, first_seq = int(raw_epoch), int(raw_first_seq)
+                if epoch > 0 and first_seq > 0:
+                    carried_epoch, carried_first_seq = epoch, first_seq
             except ValueError:
                 pass
 
