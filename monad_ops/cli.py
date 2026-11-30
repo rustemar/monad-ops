@@ -741,13 +741,8 @@ async def _cmd_run(args: argparse.Namespace) -> int:
         # start filling in the current-epoch number immediately.
         asyncio.create_task(epoch_backfill_task(), name="epoch_backfill")
         await asyncio.sleep(2)
-        # On restart the carried (epoch, first_seq) might be stale (we
-        # crossed an epoch boundary while monad-ops was down). Detect
-        # that on the first successful probe and trigger a fast targeted
-        # scan so blocks_in jumps to the correct value within seconds
-        # instead of waiting on the slow 24h backfill — without this the
-        # progress bar reads as "epoch just started" until backfill
-        # catches up to the current-epoch range, ~minute on a busy host.
+        # When the saved position belongs to another epoch, try the recent
+        # journal for an earlier observation while the 24h backfill runs.
         first_probe_resolved = False
         while True:
             try:
@@ -774,7 +769,7 @@ async def _cmd_run(args: argparse.Namespace) -> int:
             log.warning("epoch.fast_seed_failed", exc=str(e))
             return
         if seq is None:
-            log.info("epoch.fast_seed_no_match", target_epoch=target_epoch)
+            log.info("epoch.fast_seed_unavailable", target_epoch=target_epoch)
             return
         state.observe_epoch(target_epoch, seq)
         log.info("epoch.fast_seed", target_epoch=target_epoch, first_seq=seq)

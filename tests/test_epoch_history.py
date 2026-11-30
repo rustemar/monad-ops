@@ -87,6 +87,51 @@ def install_journal(monkeypatch, proc):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("lines", "expected"), [
+    ([marker(955, 10), marker(950, 10), marker(0, 10), marker(953, 10)], 950),
+    ([marker(800, 9), marker(901, 10), marker(903, 10)], 901),
+    ([marker(901, 9), marker(902, 11)], None),
+    ([], None),
+])
+async def test_fast_seed_earliest_observed_in_successful_window(monkeypatch, lines, expected):
+    proc = JournalProcess(lines)
+    calls = install_journal(monkeypatch, proc)
+    assert await epoch_probe.find_current_epoch_first_seq(10) == expected
+    assert proc.exit_started.is_set() and proc.kills == 0
+    assert calls[0][0][-2:] == ("--since", "2 hours ago")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lines", [[], [marker(901, 10)]])
+async def test_fast_seed_discards_unsuccessful_journal_output(monkeypatch, lines):
+    proc = JournalProcess(lines, exit_code=7)
+    install_journal(monkeypatch, proc)
+    assert await epoch_probe.find_current_epoch_first_seq(10) is None
+    assert proc.returncode == 7 and proc.kills == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["read_timeout", "exit_timeout", "oversized", "cleanup"])
+async def test_fast_seed_failure_is_bounded_and_drains_child(monkeypatch, failure):
+    proc = JournalProcess([marker(901, 10)])
+    if failure == "read_timeout":
+        proc.lines.append(_BLOCK)
+    elif failure == "exit_timeout":
+        proc.exit_release.clear()
+    elif failure == "oversized":
+        proc.lines.extend([ValueError("oversized journal line"), b"pending"])
+    else:
+        proc.cleanup_error = OSError("could not drain")
+    install_journal(monkeypatch, proc)
+    # An outer safety limit also catches an unbounded wait after EOF.
+    result = await asyncio.wait_for(epoch_probe.find_current_epoch_first_seq(10, timeout_sec=0.01),
+                                    timeout=0.5)
+    assert result is None
+    assert proc.communications == 1 and not proc.lines
+    assert proc.kills == (0 if failure == "cleanup" else 1)
+
+
+@pytest.mark.asyncio
 async def test_completed_waits_for_success_and_preserves_accepted_order(monkeypatch):
     proc = JournalProcess([
         b"unrelated\n", marker(110, 3), marker(0, 3), marker(111, 0),
@@ -259,11 +304,14 @@ async def test_cleanup_has_its_own_bound(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_cancel_propagates_after_cleanup_despite_second_cancel(monkeypatch):
+@pytest.mark.parametrize("scan", [
+    epoch_probe.scan_epoch_history, lambda: epoch_probe.find_current_epoch_first_seq(3),
+])
+async def test_cancel_propagates_after_cleanup_despite_second_cancel(monkeypatch, scan):
     proc = JournalProcess([marker(110, 3), _BLOCK])
     proc.cleanup_release.clear()
     install_journal(monkeypatch, proc)
-    task = asyncio.create_task(epoch_probe.scan_epoch_history())
+    task = asyncio.create_task(scan())
     await asyncio.wait_for(proc.read_blocked.wait(), timeout=0.5)
     task.cancel()
     await asyncio.wait_for(proc.cleanup_started.wait(), timeout=0.5)
