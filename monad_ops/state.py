@@ -612,6 +612,16 @@ class State:
         with self._lock:
             if self._bft_current_ts is None:
                 self._bft_current_ts = bucket
+                # The live tail starts after the bootstrap read. A restart
+                # can split a minute across the two processes' observations.
+                if self._bft_minutes and self._bft_minutes[-1].ts_minute == bucket:
+                    saved = self._bft_minutes.pop()
+                    self._bft_current_total = saved.rounds_total
+                    self._bft_current_tc = saved.rounds_tc
+                    self._bft_current_local = saved.local_timeouts
+                    self._bft_current_decrypt = saved.decrypt_fails
+                    self._bft_current_session_to = saved.session_timeouts
+                    self._bft_current_ts_invalid = saved.timestamp_invalids
             elif bucket != self._bft_current_ts:
                 # Minute rolled over — close the previous bucket. The
                 # closed bucket lands in BOTH the in-memory deque (for

@@ -505,3 +505,71 @@ def test_bootstrap_bft_from_storage_rehydrates_buckets(tmp_path: Path) -> None:
     assert snap.bft_local_timeouts_5m == 3
     assert snap.validator_timeout_pct_5m == round(6 / 360 * 100, 2)
     storage.close()
+
+
+def test_restart_resumes_persisted_consensus_minute_without_counting_it_twice(tmp_path):
+    path = tmp_path / "state.db"
+    storage = Storage(path)
+    state = State(storage=storage)
+    kinds = ConsensusEventKind
+    for kind, count in [
+        (kinds.ROUND_ADVANCE_QC, 8), (kinds.ROUND_ADVANCE_TC, 2), (kinds.LOCAL_TIMEOUT, 2),
+        (kinds.NETWORK_DECRYPT_FAIL, 3), (kinds.NETWORK_SESSION_TIMEOUT, 4),
+        (kinds.NETWORK_TIMESTAMP_INVALID, 5),
+    ]:
+        for _ in range(count):
+            state.add_consensus_event(_mk_event(kind, offset_ms=5_000))
+    closed, fees, current = state.drain_bft_pending()
+    assert current == BftMinute(_T0_MS, 10, 2, 2, 3, 4, 5)
+    storage.bulk_write_bft([*closed, current], fees)
+    storage.close()
+
+    for extra_rounds in (1, 2):
+        storage = Storage(path)
+        try:
+            state = State(storage=storage)
+            assert state.bootstrap_bft_from_storage(360) == 1
+            assert state.drain_bft_pending() == ([], [], None)
+            state.add_consensus_event(_mk_event(kinds.ROUND_ADVANCE_QC, offset_ms=50_000))
+            expected = BftMinute(_T0_MS, 10 + extra_rounds, 2, 2, 3, 4, 5)
+            closed, fees, current = state.drain_bft_pending()
+            assert (closed, fees, current) == ([], [], expected)
+            storage.bulk_write_bft([current], fees)
+            persisted = storage.load_bft_window(_T0_MS, _T0_MS)
+            with patch("monad_ops.state.time.time", return_value=_T0_MS / 1000 + 50):
+                snap = state.snapshot()
+            assert snap.bft_rounds_observed_5m == persisted["rounds_total"] == 10 + extra_rounds
+            assert snap.validator_timeout_pct_5m == persisted["validator_timeout_pct"]
+            assert snap.local_timeout_per_min_5m == persisted["local_timeout_per_min"] == 2.0
+            if extra_rounds == 2:
+                state.add_consensus_event(_mk_event(kinds.ROUND_ADVANCE_TC, offset_ms=_MIN_MS))
+                closed, fees, current = state.drain_bft_pending()
+                assert closed == [expected] and current == BftMinute(_T0_MS + _MIN_MS, 1, 1, 0)
+                storage.bulk_write_bft([*closed, current], fees)
+                assert storage.load_recent_bft_minutes(2) == [expected, current]
+        finally:
+            storage.close()
+
+
+def test_bootstrap_preserves_finished_minute_until_next_live_minute(tmp_path):
+    storage = Storage(tmp_path / "state.db")
+    try:
+        previous = BftMinute(_T0_MS, 10, 2, 2, 3, 4, 5)
+        storage.upsert_bft_minute(previous)
+        state = State(storage=storage)
+        state.bootstrap_bft_from_storage(360)
+        # A proposal writes a fee sample independently of the round counters.
+        state.add_consensus_event(ConsensusEvent(
+            kind=ConsensusEventKind.PROPOSAL, round=1, epoch=None,
+            ts_ms=_T0_MS + _MIN_MS, block_seq=123, base_fee=456,
+        ))
+        closed, fees, current = state.drain_bft_pending()
+        assert not closed and current is None
+        assert fees == [BftBaseFee(123, _T0_MS + _MIN_MS, 456)]
+        state.add_consensus_event(_mk_event(ConsensusEventKind.ROUND_ADVANCE_QC, offset_ms=_MIN_MS))
+        closed, _, current = state.drain_bft_pending()
+        assert not closed and current == BftMinute(_T0_MS + _MIN_MS, 1, 0, 0)
+        storage.bulk_write_bft([current], fees)
+        assert storage.load_recent_bft_minutes(2) == [previous, current]
+    finally:
+        storage.close()
