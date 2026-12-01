@@ -75,7 +75,9 @@ async def test_public_probe_preserves_status_and_hides_raw_summary(name, status,
     state = State()
     target = ProbeResult(name, status, raw, {"secret": "synthetic private data"})
     other = ProbeResult("services", "ok", "3/3 active", {})
-    state.set_probes([target, other])
+    ran_at = 1_800_000_000.8192
+    with mock.patch.object(time, "time", return_value=ran_at):
+        state.set_probes([target, other])
     config = Config(node=NodeConfig(name="test", rpc_url="http://127.0.0.1:9999"))
     app = build_app(state, config, enricher=None, labels=None)
     async with httpx.AsyncClient(
@@ -84,11 +86,13 @@ async def test_public_probe_preserves_status_and_hides_raw_summary(name, status,
         for endpoint in ("/api/probes", "/api/probes/public"):
             response = await c.get(endpoint)
             assert response.status_code == 200
-            probes = {p["name"]: p for p in response.json()["probes"]}
-            assert probes[name] == {"name": name, "status": status, "summary": expected}
-            assert probes["services"]["summary"] == "3/3 active"
-            assert "synthetic" not in response.text and "19999" not in response.text
-            assert "/proc/4242" not in response.text and "8192" not in response.text
+            assert response.json() == {
+                "ran_at": ran_at,
+                "probes": [
+                    {"name": name, "status": status, "summary": expected},
+                    {"name": "services", "status": "ok", "summary": "3/3 active"},
+                ],
+            }
     private, _ = state.probes()
     assert private[0] is target and target.summary == raw
     assert target.details == {"secret": "synthetic private data"}
