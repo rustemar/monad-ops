@@ -14,6 +14,10 @@ if TYPE_CHECKING:
     from monad_ops.storage import StoredAlert
 
 
+# Older versions recorded dashboard deploys in the node's alert history.
+_LEGACY_DEPLOY_RULE = "probe:stale_deploy"
+
+
 class _AlertEnvelopeMixin:
     """Alert methods using the connection and lock owned by ``Storage``."""
 
@@ -54,8 +58,8 @@ class _AlertEnvelopeMixin:
     ) -> list[tuple[float, str, str, str]]:
         """(ts, rule, severity, key) for alerts recorded inside a window, oldest
         first; ``before`` excludes rows stamped at or after it."""
-        sql = "SELECT ts, rule, severity, key FROM alerts WHERE ts >= ? AND ts <= ?"
-        args: list[float] = [since_sec, until_sec]
+        sql = "SELECT ts, rule, severity, key FROM alerts WHERE rule != ? AND ts >= ? AND ts <= ?"
+        args: list[str | float] = [_LEGACY_DEPLOY_RULE, since_sec, until_sec]
         if before is not None:
             sql += " AND ts < ?"
             args.append(before)
@@ -155,8 +159,8 @@ class _AlertEnvelopeMixin:
         with self._lock:
             rows = self._conn.execute(
                 "SELECT id, ts, rule, severity, key, title, detail "
-                "FROM alerts ORDER BY id DESC LIMIT ?",
-                (int(limit),),
+                "FROM alerts WHERE rule != ? ORDER BY id DESC LIMIT ?",
+                (_LEGACY_DEPLOY_RULE, int(limit)),
             ).fetchall()
         rows.reverse()
         return [
@@ -209,8 +213,8 @@ class _AlertEnvelopeMixin:
         Returns newest-first so the UI can stream rows without a second
         reverse pass.
         """
-        where = []
-        params: list = []
+        where = ["rule != ?"]
+        params: list = [_LEGACY_DEPLOY_RULE]
         if from_ts is not None:
             where.append("ts >= ?")
             params.append(float(from_ts))
@@ -221,11 +225,11 @@ class _AlertEnvelopeMixin:
             sevs = [severity] if isinstance(severity, str) else list(severity)
             where.append(f"severity IN ({','.join('?' * len(sevs))})")
             params.extend(sevs)
-        clause = (" WHERE " + " AND ".join(where)) if where else ""
+        clause = " AND ".join(where)
         params.append(max(1, min(int(limit), 5000)))
         sql = (
             "SELECT id, ts, rule, severity, key, title, detail "
-            f"FROM alerts{clause} ORDER BY id DESC LIMIT ?"
+            f"FROM alerts WHERE {clause} ORDER BY id DESC LIMIT ?"
         )
         with self._lock:
             rows = self._conn.execute(sql, params).fetchall()

@@ -527,6 +527,35 @@ async def test_api_alerts_history_returns_dict(client: httpx.AsyncClient) -> Non
 
 
 @pytest.mark.asyncio
+async def test_legacy_deploy_alerts_leave_room_for_node_alerts_after_restart(
+    client: httpx.AsyncClient, state_with_storage: State,
+) -> None:
+    storage = state_with_storage.storage
+    assert storage is not None
+    disk, deploy = "probe:disk_usage", "probe:stale_deploy"
+    for ts, (rule, severity) in enumerate((
+        (disk, Severity.WARN), (disk, Severity.RECOVERED),
+        (deploy, Severity.WARN), (deploy, Severity.RECOVERED),
+    ), start=1):
+        storage.write_alert(AlertEvent(rule, severity, rule, rule, ""), ts=ts)
+
+    assert state_with_storage.bootstrap_alerts_from_storage(limit=2) == 2
+    state = (await client.get("/api/state")).json()
+    recent = (await client.get("/api/alerts?limit=2")).json()
+    expected = [(disk, "warn"), (disk, "recovered")]
+    for records in (state["current_alerts"], recent):
+        assert [(a["rule"], a["severity"]) for a in records] == expected
+
+    for query, severity in (("limit=1", "recovered"), ("code_color=orange&limit=1", "warn")):
+        history = (await client.get(f"/api/alerts/history?{query}")).json()
+        assert history["count"] == 1
+        assert [(a["rule"], a["severity"]) for a in history["alerts"]] == [(disk, severity)]
+    assert [(rule, sev) for _, rule, sev, _ in storage.alerts_between(0, 5)] == expected
+    retained = storage._conn.execute("SELECT COUNT(*) FROM alerts WHERE rule = ?", (deploy,))
+    assert retained.fetchone()[0] == 2
+
+
+@pytest.mark.asyncio
 async def test_alert_endpoints_carry_code_color(
     state_with_storage: State,
 ) -> None:

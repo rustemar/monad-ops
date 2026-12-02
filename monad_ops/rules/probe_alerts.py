@@ -16,9 +16,9 @@ from monad_ops.rules.events import AlertEvent, Severity
 
 _ARMED = ("warn", "critical")
 
-# key_backups is operator hygiene and its summary names key files, so it
-# never reaches the (public) alert path.
-_SKIP = frozenset({"key_backups"})
+# key_backups contains private file names. A pending dashboard restart
+# belongs in Recent Changes. Both probes still run for diagnostics.
+_SKIP = frozenset({"key_backups", "stale_deploy"})
 
 
 def open_probe_envelopes(alerts: Iterable[AlertEvent]) -> dict[str, str]:
