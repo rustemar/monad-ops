@@ -98,7 +98,7 @@ async def test_api_state_shape(client: httpx.AsyncClient) -> None:
     # Top-level keys that the dashboard depends on.
     expected_keys = {
         "node_name", "started_at", "uptime_sec", "blocks_seen",
-        "last_block", "last_block_seen_ms",
+        "last_block", "last_block_seen_ms", "last_block_age_sec",
         "blocks_per_sec_1m", "rtp_avg_1m", "rtp_avg_5m", "rtp_max_1m",
         "tx_per_sec_1m", "gas_per_sec_1m",
         "tps_effective_peak_1m", "tps_effective_avg_1m", "tps_eff_peak_block",
@@ -111,6 +111,7 @@ async def test_api_state_shape(client: httpx.AsyncClient) -> None:
         "current_alerts", "epoch", "consensus",
     }
     assert expected_keys <= set(body.keys())
+    assert body["last_block_age_sec"] is None
     assert body["maintenance_until"] is None
     assert body["reference_age_sec"] is None
     assert body["reference_stale_after_sec"] == 57
@@ -127,6 +128,34 @@ async def test_api_state_shape(client: httpx.AsyncClient) -> None:
         "rounds_observed_5m",
         "local_timeouts_5m",
     } <= set(body["consensus"].keys())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("timestamp_ms", "age_sec"), [
+    (198_766, 1.234),
+    (200_000, 0),
+    (200_001, None),
+])
+async def test_last_block_age_uses_server_clock(
+    client, state_with_storage, monkeypatch, timestamp_ms, age_sec,
+):
+    from monad_ops.parser import ExecBlock
+
+    state_with_storage.add_block(ExecBlock(
+        block_number=1234, block_id="0x" + "a" * 64,
+        timestamp_ms=timestamp_ms, tx_count=1, retried=0,
+        retry_pct=0.0, state_reset_us=1, tx_exec_us=1, commit_us=1,
+        total_us=3, tps_effective=1, tps_avg=1, gas_used=1,
+        gas_per_sec_effective=1, gas_per_sec_avg=1, active_chunks=0,
+        storage_cache_size=0,
+    ))
+    monkeypatch.setattr(blocks_api, "time_ns", lambda: 200_000 * 1_000_000)
+    response = await client.get("/api/state")
+    response.raise_for_status()
+    payload = response.json()
+    assert payload["last_block"] == 1234
+    assert payload["last_block_seen_ms"] == timestamp_ms
+    assert payload["last_block_age_sec"] == age_sec
 
 
 @pytest.mark.asyncio

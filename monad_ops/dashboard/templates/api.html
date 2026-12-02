@@ -256,7 +256,8 @@ zcat reorg-27868954.jsonl.gz | head -3</code></pre>
             <h3 class="api-section"><code>/api/state</code></h3>
             <ul class="api-fields">
                 <li><code>last_block</code> — most-recent block number seen on this node.</li>
-                <li><code>last_block_seen_ms</code> — wall-clock when the block landed in our tailer.</li>
+                <li><code>last_block_seen_ms</code> — Unix time in milliseconds when execution started on this node.</li>
+                <li><code>last_block_age_sec</code> — seconds since that execution started, measured on the server when the state snapshot was generated, or <code>null</code> if unavailable.</li>
                 <li><code>blocks_per_sec_1m</code>, <code>tx_per_sec_1m</code>, <code>gas_per_sec_1m</code> — 60 s moving averages.</li>
                 <li><code>rtp_avg_1m</code>, <code>rtp_avg_5m</code>, <code>rtp_max_1m</code> — retry-rate rolling stats (0–100).</li>
                 <li><code>tps_effective_peak_1m</code>, <code>gas_per_sec_effective_peak_1m</code> — peak per-block throughput, not averaged over idle gaps between blocks.</li>

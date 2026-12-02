@@ -563,8 +563,11 @@ function fmtAge(ms) {
 }
 
 function fmtSince(ms) {
-    if (!ms) return "—";
-    const diffSec = Math.round((Date.now() - ms) / 1000);
+    return ms ? fmtElapsed((Date.now() - ms) / 1000) : "—";
+}
+
+function fmtElapsed(seconds) {
+    const diffSec = Math.round(seconds);
     if (diffSec < 2) return "just now";
     if (diffSec < 60) return `${diffSec}s ago`;
     const m = Math.floor(diffSec / 60);
@@ -598,11 +601,10 @@ function classifyBps(v) {
     if (v >= 0.5) return "val-warn";
     return "val-crit";
 }
-function classifyBlockAgeMs(ms) {
-    if (!ms) return "";
-    const diffSec = (Date.now() - ms) / 1000;
-    if (diffSec < 3) return "val-ok";
-    if (diffSec < 10) return "val-warn";
+function classifyBlockAge(ageSec) {
+    if (!Number.isFinite(ageSec) || ageSec < 0) return "val-unknown";
+    if (ageSec < 3) return "val-ok";
+    if (ageSec < 10) return "val-warn";
     return "val-crit";
 }
 // Validator-timeout %, chain-wide. Foundation target is <3% (per the
@@ -784,6 +786,16 @@ function updateHealth(data) {
 }
 
 let _dataStartMs = null;
+function updateLastBlockAge(ageSec) {
+    const sub = document.getElementById("k-last-block-sub");
+    const severity = classifyBlockAge(ageSec);
+    sub.textContent = severity === "val-unknown"
+        ? "Execution age unavailable"
+        : `execution started ${fmtElapsed(ageSec)}`;
+    sub.classList.remove("val-ok", "val-warn", "val-crit", "val-unknown");
+    sub.classList.add(severity);
+}
+
 async function fetchState() {
     try {
         const r = await pollFetch("state", "/api/state");
@@ -792,13 +804,7 @@ async function fetchState() {
         if (d.data_start_ms) _dataStartMs = d.data_start_ms;
         document.getElementById("node-name").textContent = d.node_name;
         setKpiText("k-last-block", fmtInt(d.last_block));
-        const sub = document.getElementById("k-last-block-sub");
-        sub.textContent = d.last_block_seen_ms
-            ? `seen ${fmtSince(d.last_block_seen_ms)}`
-            : "last seen —";
-        sub.classList.remove("val-ok", "val-warn", "val-crit");
-        const ageCls = classifyBlockAgeMs(d.last_block_seen_ms);
-        if (ageCls) sub.classList.add(ageCls);
+        updateLastBlockAge(d.last_block_age_sec);
 
         setKpi("k-bps",
                d.blocks_per_sec_1m?.toFixed(2) ?? "—",
@@ -881,6 +887,9 @@ async function fetchState() {
         const pill = document.getElementById("health-pill");
         pill.classList.remove("ok", "warn", "crit");
         pill.querySelector(".label").textContent = "disconnected";
+        updateLastBlockAge(null);
+        setLagVal("lag-delta", "—", "val-unknown");
+        document.getElementById("lag-sub").textContent = "Comparison unavailable · dashboard disconnected";
     }
 }
 

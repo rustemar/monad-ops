@@ -50,6 +50,10 @@ def build_router(ctx: ApiContext) -> APIRouter:
             snap = ctx.state.snapshot()
             # Use the sampler's host clock, independent of the viewer's clock.
             now_ms = time_ns() // 1_000_000
+            last_block_ms = snap.last_block_seen_ms
+            last_block_age_sec = None
+            if last_block_ms is not None and 0 < last_block_ms <= now_ms:
+                last_block_age_sec = (now_ms - last_block_ms) / 1000
             checked_ms = snap.reference_checked_ms
             reference_age_sec = None
             if (
@@ -65,7 +69,8 @@ def build_router(ctx: ApiContext) -> APIRouter:
                 "uptime_sec": snap.uptime_sec,
                 "blocks_seen": snap.blocks_seen,
                 "last_block": snap.last_block,
-                "last_block_seen_ms": snap.last_block_seen_ms,
+                "last_block_seen_ms": last_block_ms,
+                "last_block_age_sec": last_block_age_sec,
                 "blocks_per_sec_1m": snap.blocks_per_sec_1m,
                 "rtp_avg_1m": snap.rtp_avg_1m,
                 "rtp_avg_5m": snap.rtp_avg_5m,
