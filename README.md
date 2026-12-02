@@ -168,14 +168,26 @@ sudo systemctl enable --now monad-ops-watchdog.timer
 
 ### Update
 
-`monad-ops` is editable-installed (`pip install -e .`), so a code
-upgrade is just a fast-forward pull plus a service restart:
+`monad-ops` uses an editable install (`pip install -e .`). For a planned
+dashboard update on a host running the watchdog, switch to the deployed
+checkout and run the update as the watchdog service user.
 
 ```bash
 cd /opt/monad-ops          # or wherever you cloned it
 git pull --ff-only origin main
-sudo systemctl restart monad-ops.service
+./scripts/restart-dashboard.sh
 ```
+
+The script needs write access to `/run/monad-ops-watchdog/` and permission
+to restart `monad-ops.service` via sudo. Run `sudo -v` first if sudo requires
+a password. If you deploy from a different account, switch to the watchdog
+service user for this step, or run the script as root.
+
+The watchdog sends a short Telegram message at the start and confirms when
+the new process is healthy and serving the requested commit. The allowance
+for dashboard startup lasts two minutes. Recent Changes shows the revision
+on the public dashboard. On an installation without a watchdog, use
+`sudo systemctl restart monad-ops.service` directly.
 
 Schema migrations are applied automatically on service start —
 idempotent `ALTER TABLE … ADD COLUMN` is run for any new columns
@@ -194,7 +206,7 @@ Two cases that need an extra step (rare):
 To see what changed before pulling: `git fetch origin main && git log
 --oneline HEAD..origin/main`.
 
-### Maintenance window
+### Node maintenance window
 
 Planned node work (a package upgrade, a restart) fires stall, service
 and reference-lag alerts that are all expected and all close on their

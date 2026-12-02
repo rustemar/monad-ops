@@ -2539,7 +2539,9 @@ async function fetchProbes() {
     } catch (e) { /* swallow */ }
 }
 
-function renderProbes(probes, ranAt) {
+function renderProbes(results, ranAt) {
+    // Recent Changes already shows the dashboard's pending restart.
+    const probes = results.filter(p => p.name !== "stale_deploy");
     const list = document.getElementById("probes-list");
     const hint = document.getElementById("probes-hint");
     if (!probes.length) {

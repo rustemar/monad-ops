@@ -46,7 +46,8 @@ def test_watchdog_request_keeps_token_out_of_process_args_and_output(
     # Source only the function, not the operational health checks or a real network call.
     shell = f"set -u\nnow_iso='test'\n{match.group()}\nsend_telegram 'x' 'title' 'body'\n"
     proc = subprocess.run(["bash", "-c", shell], env=env, capture_output=True, text=True,
-                          timeout=5, check=True)
+                          timeout=5, check=False)
+    assert proc.returncode != 0
     assert token not in proc.stdout + proc.stderr
     assert "synthetic_fake_token" not in proc.stdout + proc.stderr
     assert output.exists() == called

@@ -19,8 +19,8 @@
 #                               fade from view, without 5s spam.
 #      State lives in /run so a reboot starts clean.
 #
-# Deliberate simplicity — no python deps, no DB. Must keep working
-# even when the main service is completely wedged.
+# The watchdog runs independently of the application's virtualenv and DB.
+# It uses the system Python 3 standard library to read JSON replies.
 
 set -u
 
@@ -57,6 +57,36 @@ OK_STREAK_TO_RECOVER=3
 : "${TG_CHAT_ID:?TG_CHAT_ID not set}"
 : "${TG_TOPIC_ID:?TG_TOPIC_ID not set}"
 
+# A single argument is a short deployment notice; ordinary alerts keep their
+# diagnostic body. Only an affirmative Bot API reply confirms delivery.
+send_telegram() {
+    local text="$1" reply
+    if (( $# == 3 )); then
+        text="${1} <b>[monad-ops-watchdog]</b> ${2}
+<i>external health check · ${now_iso}</i>
+
+${3}"
+    fi
+    # Bot credentials must never appear in process arguments or curl errors.
+    [[ "$TG_BOT_TOKEN" =~ ^[0-9]+:[A-Za-z0-9_-]+$ ]] || return 1
+    reply=$(printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$TG_BOT_TOKEN" |
+        env -u TG_BOT_TOKEN curl --config - -fs --max-time 10 \
+        -X POST \
+        -d "chat_id=${TG_CHAT_ID}" \
+        -d "message_thread_id=${TG_TOPIC_ID}" \
+        -d "parse_mode=HTML" \
+        -d "disable_web_page_preview=true" \
+        --data-urlencode "text=${text}" 2>/dev/null) || return 1
+    python3 -c 'import json, sys; sys.exit(json.load(sys.stdin).get("ok") is not True)' \
+        <<< "$reply" 2>/dev/null
+}
+
+deploy_file="${STATE_FILE%/*}/deploy"
+observed_invocation=""
+if [[ -f "$deploy_file" ]]; then
+    observed_invocation=$(systemctl show -p InvocationID --value "$SERVICE" 2>/dev/null)
+fi
+
 # Collect facts.
 now_iso=$(date -u +"%Y-%m-%d %H:%M:%S UTC")
 active_state=$(systemctl show -p ActiveState --value "$SERVICE" 2>/dev/null || echo "unknown")
@@ -91,6 +121,10 @@ if [[ "$active_state" != "active" ]]; then
 elif [[ "$http_code" != "200" ]]; then
     degraded_reason="http $HEALTH_URL returned $http_code (timeout or error)"
 fi
+
+# A planned restart can explain service/HTTP downtime. Health problems found
+# below (stuck ingestion or memory pressure) still warrant normal alerts.
+unavailable_reason="$degraded_reason"
 
 # Ingestion freshness — only when the endpoint answered cleanly. A 200
 # with a 30h-old last block is the failure mode that ran silent on
@@ -168,8 +202,19 @@ if [[ -n "$degraded_reason" ]]; then
     observed="degraded"
 fi
 
-# Update streaks.
-if [[ "$observed" == "healthy" ]]; then
+# Only the deployment helper can open a bounded window. The independent
+# timer also completes or expires it if the helper exits mid-restart.
+suppress_downtime=false
+if [[ -f "$deploy_file" ]]; then
+    source "$(dirname "${BASH_SOURCE[0]}")/watchdog-deploy.sh"
+    observe_deploy
+fi
+
+# Update streaks. An expected timeout is neither a failure nor a recovery.
+if [[ "$suppress_downtime" == true ]]; then
+    ok_streak=0
+    fail_streak=0
+elif [[ "$observed" == "healthy" ]]; then
     ok_streak=$((ok_streak + 1))
     fail_streak=0
 else
@@ -189,27 +234,6 @@ fi
 
 new_state="$announced_state"
 now_ts=$(date +%s)
-
-send_telegram() {
-    local emoji="$1"
-    local title="$2"
-    local body="$3"
-    local text="${emoji} <b>[monad-ops-watchdog]</b> ${title}
-<i>external health check · ${now_iso}</i>
-
-${body}"
-    # Bot credentials must never appear in process arguments or curl errors.
-    [[ "$TG_BOT_TOKEN" =~ ^[0-9]+:[A-Za-z0-9_-]+$ ]] || return 0
-    printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$TG_BOT_TOKEN" |
-        env -u TG_BOT_TOKEN curl --config - -s --max-time 10 \
-        -X POST \
-        -d "chat_id=${TG_CHAT_ID}" \
-        -d "message_thread_id=${TG_TOPIC_ID}" \
-        -d "parse_mode=HTML" \
-        -d "disable_web_page_preview=true" \
-        --data-urlencode "text=${text}" \
-        >/dev/null 2>&1 || true
-}
 
 # Alert policy:
 #   healthy → degraded   : UNHEALTHY alert, reset notify_ts
