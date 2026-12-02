@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Two block IDs at height 82,700,002 · monad-ops</title>
+    <meta name="description" content="Trace two testnet proposals at the same height from a node's execution alert to the BFT finalization record.">
+    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v={{ asset_version }}">
+    <script src="/static/theme.js?v={{ asset_version }}"></script>
+    <link rel="stylesheet" href="/static/app.css?v={{ asset_version }}">
+</head>
+<body>
+    <header class="top">
+        <div class="top-inner">
+            <div class="brand"><a href="/" class="brand-link"><span class="logo">◆</span> <span class="name">monad-ops</span></a></div>
+            <nav class="nav-links" aria-label="Dashboard navigation">
+                <a href="/">← dashboard</a>
+                <button class="theme-toggle" id="theme-toggle" title="toggle light/dark theme" aria-label="toggle theme">☀</button>
+            </nav>
+        </div>
+    </header>
+    <main class="api-docs walkthrough">
+        <header>
+            <p><time datetime="2026-11-25">25 November 2026</time> · Monad testnet · rustemar’s node</p>
+            <h1>Two block IDs at height 82,700,002</h1>
+            <p>The execution monitor saw two different block IDs at one height. The consensus journal shows which proposal the node finalized.</p>
+        </header>
+        <section class="card">
+            <h2>Start with the execution alert</h2>
+            <p>At 14:54:00.865 UTC the monitor reported that the ID for height 82,700,002 had changed from
+                <code>0xb424…60f1</code> to <code>0xa62d…bee7</code>. In the JSON trace, compare
+                <code>block_id_before</code> and <code>block_id_after</code>. The retained execution row
+                at this height matches the first ID and contains 14 transactions.</p>
+            <p>The trace includes 30 heights on either side of the alert.
+                <a href="https://ops.rustemar.dev/api/reorgs/82700002?window=30">Inspect the 61 execution records (JSON)</a></p>
+        </section>
+        <section class="card">
+            <h2>Follow the two proposals to finalization</h2>
+            <p>In the BFT journal, the first ID appears in round 83,350,845 at 14:54:00.277164 UTC.
+                The second appears in round 83,350,846 at 14:54:00.467625 UTC. Both proposals carry the same height.</p>
+            <p>At 14:54:00.872079 UTC the node recorded <code>committing block finalized</code> for round
+                <strong>83,350,846</strong> at that height. Its subsequent <code>committed block</code> entry
+                reports <strong>1,162 transactions</strong>. The testnet RPC returned the same count for
+                <code>eth_getBlockByNumber</code> at <code>0x4ede6e2</code>.</p>
+            <p><a href="https://ops.rustemar.dev/api/reorgs/82700002/journal">Download the BFT journal (JSONL, gzip)</a></p>
+            <details>
+                <summary>Find the finalization record in the journal</summary>
+                <pre><code>gzip -dc reorg-82700002.jsonl.gz | jq -c '
+  select(.fields.seq_num == "82700002" and
+         .fields.message == "committing block finalized")
+  | [.timestamp, .fields.block_round]'</code></pre>
+            </details>
+        </section>
+        <section class="card">
+            <h2>What the alert tells an operator</h2>
+            <p>The execution alert preceded the finalization entry. This node’s capture records one finalization at the height, for the second proposal.
+                For a similar alert, match the height and round in the journal before drawing a conclusion about finality.</p>
+            <p>Explore node activity from 14:52 to 14:57 UTC on the
+                <a href="https://ops.rustemar.dev/?range=custom&amp;from=1795618320000&amp;to=1795618620000#chart-rtp-card">dashboard charts</a>
+                or in the <a href="https://ops.rustemar.dev/api/window_summary?from_ts_ms=1795618320000&amp;to_ts_ms=1795618620000">five-minute summary (JSON)</a>.</p>
+        </section>
+    </main>
+</body>
+</html>

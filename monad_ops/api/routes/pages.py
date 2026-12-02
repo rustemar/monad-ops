@@ -114,6 +114,12 @@ def build_router(
             },
         )
 
+    @router.api_route("/incidents/block-82700002", methods=["GET", "HEAD"])
+    async def block_82700002_walkthrough(request: Request):
+        return templates.TemplateResponse(
+            request, "incidents/block_82700002.html", {"asset_version": asset_version},
+        )
+
     @router.api_route("/api/replay", methods=["GET", "HEAD"])
     async def api_replay_index() -> JSONResponse:
         """Stress-event replay archive index — JSON shape so the HTML

@@ -50,6 +50,7 @@ include = ["monad_ops*"]
 [tool.setuptools.package-data]
 monad_ops = [
     "dashboard/templates/*.html",
+    "dashboard/templates/incidents/*.html",
     "dashboard/static/**/*",
     "dashboard/static/.well-known/*",
 ]

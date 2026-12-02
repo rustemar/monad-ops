@@ -364,6 +364,21 @@ async def test_incidents_recovery_path_page_renders(client: httpx.AsyncClient) -
 
 
 @pytest.mark.asyncio
+async def test_dashboard_links_to_block_walkthrough(client: httpx.AsyncClient) -> None:
+    path = "/incidents/block-82700002"
+    home = await client.get("/")
+    assert f'href="{path}"' in home.text
+    page = await client.get(path)
+    assert page.status_code == 200
+    assert "text/html" in page.headers["content-type"]
+    # A fresh installation can still open the evidence from the node that captured it.
+    archive = "https://ops.rustemar.dev/api/reorgs/82700002"
+    assert f'href="{archive}?window=30"' in page.text
+    assert f'href="{archive}/journal"' in page.text
+    assert (await client.head(path)).status_code == 200
+
+
+@pytest.mark.asyncio
 async def test_profile_page_renders_for_configured_handle(
     client_with_operator: httpx.AsyncClient,
 ) -> None:

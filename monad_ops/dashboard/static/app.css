@@ -1160,6 +1160,12 @@ main.page-404 {
 }
 .api-docs p { color: var(--text-dim); margin: 0 0 10px 0; }
 .api-docs code { font-family: var(--mono); color: var(--text); }
+.api-docs.walkthrough { max-width: 760px; }
+.walkthrough h1 { margin: 0 0 8px; line-height: 1.2; }
+.walkthrough a { color: var(--accent); }
+.walkthrough .card p:last-child { margin-bottom: 0; }
+.walkthrough summary { cursor: pointer; color: var(--accent); }
+.walkthrough pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .api-docs .base-url {
     background: rgba(138,143,153,0.08);
     padding: 2px 8px;
