@@ -973,6 +973,10 @@ table.contracts.history .col-rule { width: 170px; }
     .top { padding: 10px 0; }
     .top-inner { padding: 0 12px; }
 
+    /* Let footer items wrap independently of the live counters' length. */
+    .bot { flex-wrap: wrap; gap: 4px 12px; }
+    .bot .sep { display: none; }
+
     /* Header brand on narrow screens: stack node name under the logo
        line so "monad-ops" and "monad-testnet" each sit on their own
        row instead of competing for horizontal space with nav-links +
