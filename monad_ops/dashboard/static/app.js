@@ -2762,16 +2762,18 @@ function renderEnrichment(d) {
 }
 
 // The tile shows the current epoch's active set, cutoff and bench.
-let _validatorSetLatest = null;
-
+let validatorSetRequest = 0;
 async function fetchValidatorSet() {
+    const request = ++validatorSetRequest;
+    let snapshot;
     try {
         const r = await pollFetch("validator-set", "/api/validator_set");
         if (!r.ok) throw new Error(r.statusText);
-        const d = await r.json();
-        renderValidatorSet(d);
-        _validatorSetLatest = d;
-    } catch (e) { /* swallow */ }
+        snapshot = await r.json();
+    } catch (e) {
+        if (e?.name === "AbortError") return;
+    }
+    if (request === validatorSetRequest) renderValidatorSet(snapshot || unavailableValidatorSet());
 }
 
 function _fmtMonFromWei(wei) {
@@ -2796,7 +2798,10 @@ function renderValidatorSet(d) {
     const extrasEl = document.getElementById("validator-set-extras");
     if (!row || !statusEl || !lineEl) return;
 
-    if (!d || !d.enabled) {
+    renderValidatorOperator(document.getElementById("validator-set-operator"), d);
+    if (_popup.currentKind === "validator-set") _renderValidatorSetPopup(d);
+
+    if (!d.enabled) {
         statusEl.className = "status unknown";
         statusEl.textContent = "off";
         lineEl.className = "version-line";
@@ -3514,9 +3519,7 @@ async function openPopup(kind, key, opts = {}) {
             if (!r.ok) throw new Error(r.statusText);
             _renderVersionPopup(await r.json());
         } else if (kind === "validator-set") {
-            const r = await fetch("/api/validator_set", { signal });
-            if (!r.ok) throw new Error(r.statusText);
-            _renderValidatorSetPopup(await r.json());
+            await fetchValidatorSet();
         } else {
             _popupError("unknown popup kind");
         }
@@ -3977,6 +3980,7 @@ function _renderValidatorSetPopup(d) {
     }
 
     _popup.body.innerHTML = `
+        <div class="validator-operator" id="popup-validator-operator" hidden></div>
         ${summaryBody}
         <div class="pk-section">protocol constants</div>
         <div class="pk-sub">
@@ -3987,6 +3991,8 @@ function _renderValidatorSetPopup(d) {
         <div class="pk-section">source</div>
         <div class="pk-sub">staking precompile <code>0x0000000000000000000000000000000000001000</code> · queried via local node RPC</div>
     `;
+
+    renderValidatorOperator(document.getElementById("popup-validator-operator"), d);
 
     _popup.foot.innerHTML = `
         <span class="foot-note">snapshot changes on epoch boundaries (~5.5h on testnet) · selectors documented at docs.monad.xyz/reference/staking/api</span>

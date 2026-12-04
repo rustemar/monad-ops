@@ -222,6 +222,8 @@ skip_substrings = ["-debug", "-preview", "~preview", "~rc", "-rc"]
 enabled = true
 poll_interval_sec = 300
 timeout_sec = 10.0
+# Set your public staking ID to show membership and voting weight at a finalized block.
+# validator_id = 285
 
 [operator]
 # Public identity surface for /profile/<handle> — an operator-readiness

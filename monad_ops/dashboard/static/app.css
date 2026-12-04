@@ -337,6 +337,13 @@ a.version-row:hover, a.version-row:focus { color: var(--text-dim); text-decorati
     color: var(--text); font-variant-numeric: tabular-nums;
     letter-spacing: 0.01em;
 }
+.validator-operator {
+    grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere;
+    border-top: 1px solid var(--border); padding-top: 10px;
+    font: 13px/1.6 var(--mono); color: var(--text);
+}
+.validator-operator small { color: var(--text-dim); }
+.popup-body .validator-operator { border-top: 0; padding: 0 0 12px; }
 .version-line .sep { color: var(--text-faint); margin: 0 6px; }
 .version-line .v-installed { color: var(--text-dim); }
 .version-line .v-latest    { color: var(--text); font-weight: 600; }

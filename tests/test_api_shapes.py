@@ -12,14 +12,17 @@ without a real TCP socket.
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 
+from monad_ops import cli
 from monad_ops.api.app import build_app
 from monad_ops.api.routes import blocks as blocks_api
 from monad_ops.collector.probes import ProbeResult
 from monad_ops.collector.reference_rpc import ReferenceSample
+from monad_ops.collector.validator_set import ValidatorSetSnapshot
 from monad_ops.config import Config, NodeConfig
 from monad_ops.rules.events import AlertEvent, Severity
 from monad_ops.state import State
@@ -262,6 +265,8 @@ async def test_api_validator_set_unknown_until_first_probe(
     assert body["active_valset_cap"] == 200
     assert body["active_validator_stake_mon"] == 10_000_000
     assert body["min_auth_address_stake_mon"] == 100_000
+    assert body["operator"] is None
+    assert body["finalized_block"] is None
     assert body["checked_at"] is None
 
 
@@ -272,7 +277,6 @@ async def test_api_validator_set_serializes_snapshot(
     """After ``state.set_validator_set`` is populated the endpoint
     returns the snapshot fields, with ``lowest_active_stake_wei``
     stringified to dodge JSON int-overflow on uint256."""
-    from monad_ops.collector.validator_set import ValidatorSetSnapshot
     snap = ValidatorSetSnapshot(
         epoch=545,
         in_epoch_delay=False,
@@ -295,7 +299,87 @@ async def test_api_validator_set_serializes_snapshot(
     # uint256 is serialised as a string so the JS BigInt parses it
     # without loss; raw int would silently round above 2^53.
     assert body["lowest_active_stake_wei"] == str(11_000_000 * 10**18)
+    assert body["operator"] is None
+    assert body["finalized_block"] is None
     assert body["checked_at"] is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("active", "weight"), [(True, 11_000_000 * 10**18 + 1), (False, 0),
+                                                (None, None)])
+async def test_operator_set_json_preserves_unknown_and_precision(
+    state_with_storage: State, active: bool | None, weight: int | None,
+) -> None:
+    config = _minimal_config()
+    validator_id = 2**64 - 1
+    config.validator_set.validator_id = validator_id
+    snapshot = ValidatorSetSnapshot(
+        epoch=1695, in_epoch_delay=False, consensus_count=195, execution_count=203,
+        bench_count=8, lowest_active_stake_wei=None, status="ok", finalized_block=84_706_697,
+        validator_id=validator_id, validator_active=active, validator_weight_wei=weight,
+    )
+    state_with_storage.set_validator_set(snapshot)
+    app = build_app(state_with_storage, config, enricher=None, labels=None)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver",
+    ) as client:
+        body = (await client.get("/api/validator_set")).json()
+    assert body["operator"] == {
+        "id": str(validator_id), "active": active,
+        "weight_wei": None if weight is None else str(weight),
+    }
+    assert (body["epoch"], body["finalized_block"], body["consensus_count"]) == (
+        1695, 84_706_697, 195,
+    )
+
+
+@pytest.mark.asyncio
+async def test_validator_api_reflects_failed_poll_and_recovery_immediately(
+    monkeypatch, state_with_storage: State,
+) -> None:
+    config = _minimal_config()
+    config.validator_set.validator_id = 285
+    valid = ValidatorSetSnapshot(
+        epoch=1695, in_epoch_delay=False, consensus_count=195, execution_count=203,
+        bench_count=8, lowest_active_stake_wei=None, status="ok", finalized_block=84_706_697,
+        validator_id=285, validator_active=True, validator_weight_wei=500,
+    )
+    fetch = AsyncMock(side_effect=[valid, RuntimeError("private RPC diagnostic"), valid])
+    monkeypatch.setattr(cli, "fetch_validator_set", fetch)
+    app = build_app(state_with_storage, config, enricher=None, labels=None)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver",
+    ) as client:
+        for expected_active in (True, None, True):
+            await cli._poll_validator_set(config, state_with_storage)
+            body = (await client.get("/api/validator_set")).json()
+            assert body["operator"]["id"] == "285"
+            assert body["operator"]["active"] is expected_active
+            assert body["checked_at"] is not None
+            if expected_active is None:
+                assert body["error"] == "validator set unavailable" and body["status"] == "unknown"
+                assert body["operator"]["weight_wei"] is None
+                assert body["epoch"] is None and body["finalized_block"] is None
+            else:
+                assert body["status"] == "ok" and body["error"] is None
+                assert body["operator"]["weight_wei"] == "500"
+                assert body["finalized_block"] == 84_706_697
+    fetch.assert_awaited_with(
+        rpc_url=config.node.rpc_url, timeout_sec=config.validator_set.timeout_sec, validator_id=285,
+    )
+
+
+@pytest.mark.asyncio
+async def test_configured_validator_before_first_probe(state_with_storage: State) -> None:
+    config = _minimal_config()
+    config.validator_set.validator_id = 285
+    app = build_app(state_with_storage, config, enricher=None, labels=None)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver",
+    ) as client:
+        body = (await client.get("/api/validator_set")).json()
+    assert body["operator"] == {"id": "285", "active": None, "weight_wei": None}
+    assert body["finalized_block"] is body["epoch"] is None
 
 
 @pytest.mark.asyncio

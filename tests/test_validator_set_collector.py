@@ -12,6 +12,8 @@ SNAPSHOT = "0xde66a368"
 EXECUTION = "0x7cb074df"
 VALIDATOR = "0x2b6d639a"
 BLOCK = "0x5a7f"
+FINALIZED = hex(85_088_072)
+BLOCK_HASH = "0x" + "ab" * 32
 URL = "http://test"
 
 
@@ -24,16 +26,20 @@ def _page(done: bool, next_index: int, *ids: int) -> str:
     return "0x" + _words(done, next_index, 96, len(ids), *ids)
 
 
-def _validator(stake: int, snapshot_stake: int = 0) -> str:
+def _validator(stake: int, snapshot_stake: int = 0, execution_stake: int = 0) -> str:
     # Full getValidator tuple, including 33-byte SECP and 48-byte BLS public keys.
-    head = _words(1, 0, stake, 0, 0, 0, stake, 0, snapshot_stake, 0, 384, 480)
+    head = _words(1, 0, execution_stake, 0, 0, 0, stake, 0, snapshot_stake, 0, 384, 480)
     return "0x" + head + _words(33, 1, 0, 48, 1, 0)
 
 
 @pytest.fixture
 def rpc(monkeypatch):
     # Exact calldata keys exercise each request's cursor and the validator ID used for stake.
-    responses = {"eth_blockNumber": BLOCK, EPOCH: "0x" + _words(545, 0)}
+    responses = {
+        "eth_blockNumber": BLOCK,
+        "eth_getBlockByNumber": {"number": FINALIZED, "hash": BLOCK_HASH},
+        EPOCH: "0x" + _words(545, 0),
+    }
     calls = []
 
     def respond(url, method, params, timeout):
@@ -41,6 +47,9 @@ def rpc(monkeypatch):
         calls.append((method, params))
         if method == "eth_blockNumber":
             assert params == []
+            return responses[method]
+        if method == "eth_getBlockByNumber":
+            assert params == ["finalized", False]
             return responses[method]
         assert method == "eth_call"
         request, _ = params
@@ -68,9 +77,95 @@ async def test_snapshot_pins_every_page_and_stake_read_to_one_block(rpc):
     assert snap.epoch == 600 and snap.in_epoch_delay is False
     assert (snap.consensus_count, snap.execution_count, snap.bench_count) == (3, 4, 1)
     assert snap.lowest_active_stake_wei == stake
+    assert snap.finalized_block is None and snap.validator_id is None
+    assert snap.validator_active is None and snap.validator_weight_wei is None
     assert [method for method, _ in calls].count("eth_blockNumber") == 1
     assert calls[0] == ("eth_blockNumber", [])
     assert {params[1] for method, params in calls if method == "eth_call"} == {BLOCK}
+
+
+@pytest.mark.parametrize("handover", [False, True])
+@pytest.mark.asyncio
+async def test_member_weight_uses_the_same_finalized_view_as_membership(rpc, handover):
+    responses, calls = rpc
+    selector = SNAPSHOT if handover else CONSENSUS
+    responses.update({
+        EPOCH: "0x" + _words(1702, handover),
+        selector + _words(0): _page(False, 1, 8),
+        selector + _words(1): _page(True, 3, 285, 9),
+        EXECUTION + _words(0): _page(True, 3, 8, 285, 9),
+        VALIDATOR + _words(285): _validator(170, snapshot_stake=160, execution_stake=190),
+        VALIDATOR + _words(9): _validator(150, snapshot_stake=140, execution_stake=180),
+    })
+    snap = await vs.fetch_validator_set(rpc_url=URL, validator_id=285)
+    assert snap.status == "ok" and snap.epoch == 1702 and snap.in_epoch_delay is handover
+    assert snap.finalized_block == int(FINALIZED, 16) and snap.validator_id == 285
+    assert snap.validator_active is True and snap.validator_weight_wei == (160 if handover else 170)
+    assert snap.lowest_active_stake_wei == (140 if handover else 150)
+    assert calls[0] == ("eth_getBlockByNumber", ["finalized", False])
+    assert all(method == "eth_call" and params[1] == FINALIZED for method, params in calls[1:])
+
+
+@pytest.mark.asyncio
+async def test_execution_only_validator_is_inactive_despite_its_execution_stake(rpc):
+    responses, calls = rpc
+    responses.update({
+        EPOCH: "0x" + _words(1694, 0),
+        CONSENSUS + _words(0): _page(True, 1, 9),
+        EXECUTION + _words(0): _page(True, 2, 9, 285),
+        VALIDATOR + _words(285): _validator(0, execution_stake=11_000_000 * 10**18),
+    })
+    snap = await vs.fetch_validator_set(rpc_url=URL, validator_id=285)
+    assert snap.status == "ok" and snap.consensus_count == 1 and snap.bench_count == 1
+    assert snap.validator_active is False and snap.validator_weight_wei == 0
+    assert all(params[0]["data"] != VALIDATOR + _words(285) for _, params in calls[1:])
+
+
+@pytest.mark.parametrize("header", [
+    None, {}, {"number": FINALIZED}, {"number": FINALIZED, "hash": None},
+    {"number": FINALIZED, "hash": "0x1234"}, {"number": FINALIZED, "hash": "0x" + "z" * 64},
+    {"number": None, "hash": BLOCK_HASH}, {"number": "latest", "hash": BLOCK_HASH},
+    {"number": "0x01", "hash": BLOCK_HASH}, {"number": hex(2**64), "hash": BLOCK_HASH},
+])
+@pytest.mark.asyncio
+async def test_unavailable_finalized_block_never_falls_back_to_latest(rpc, header):
+    responses, calls = rpc
+    responses["eth_getBlockByNumber"] = header
+    snap = await vs.fetch_validator_set(rpc_url=URL, validator_id=285)
+    assert snap.status == "unknown" and snap.finalized_block is None and snap.validator_id == 285
+    assert snap.validator_active is None and snap.validator_weight_wei is None
+    assert calls == [("eth_getBlockByNumber", ["finalized", False])]
+
+
+@pytest.mark.parametrize("first_id", [9, 285])
+@pytest.mark.asyncio
+async def test_partial_active_list_cannot_establish_presence_or_absence(rpc, first_id):
+    responses, _ = rpc
+    responses[CONSENSUS + _words(0)] = _page(False, 1, first_id)
+    responses[EXECUTION + _words(0)] = _page(True, 2, 9, 285)
+    snap = await vs.fetch_validator_set(rpc_url=URL, validator_id=285)
+    assert snap.status == "unknown" and snap.epoch == 545
+    assert snap.finalized_block == int(FINALIZED, 16) and snap.validator_id == 285
+    assert snap.validator_active is None and snap.validator_weight_wei is None
+
+
+@pytest.mark.parametrize("weight_response, expected", [
+    (_validator(101), 101),
+    (None, None),
+    (_validator(101)[:-64], None),
+])
+@pytest.mark.asyncio
+async def test_configured_validator_at_cutoff_shares_weight_read_and_preserves_counts(
+    rpc, weight_response, expected,
+):
+    responses, calls = rpc
+    responses[CONSENSUS + _words(0)] = responses[EXECUTION + _words(0)] = _page(True, 2, 9, 285)
+    responses[VALIDATOR + _words(285)] = weight_response
+    snap = await vs.fetch_validator_set(rpc_url=URL, validator_id=285)
+    assert snap.status == "ok" and snap.consensus_count == 2 and snap.bench_count == 0
+    assert snap.validator_active is (True if expected is not None else None)
+    assert snap.validator_weight_wei == snap.lowest_active_stake_wei == expected
+    assert sum(params[0]["data"] == VALIDATOR + _words(285) for _, params in calls[1:]) == 1
 
 
 @pytest.mark.asyncio

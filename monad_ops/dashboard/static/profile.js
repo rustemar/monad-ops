@@ -56,18 +56,14 @@ function profileMonFromWei(weiStr) {
     }
 }
 
+let profileRequest = 0;
 async function profileLoad() {
-    let state = null, version = null, valset = null;
-    try {
-        const [sr, vr, kr] = await Promise.all([
-            fetch("/api/state"),
-            fetch("/api/version"),
-            fetch("/api/validator_set"),
-        ]);
-        if (sr.ok) state = await sr.json();
-        if (vr.ok) version = await vr.json();
-        if (kr.ok) valset = await kr.json();
-    } catch (e) { /* surface as dashes; better than half-populated */ }
+    const request = ++profileRequest;
+    const [state, version, snapshot] = await Promise.all(
+        ["/api/state", "/api/version", "/api/validator_set"].map(url =>
+            fetch(url).then(r => r.ok ? r.json() : null).catch(() => null))
+    );
+    if (request !== profileRequest) return;
 
     // Reliability row.
     if (state) {
@@ -105,7 +101,9 @@ async function profileLoad() {
         }
     }
 
-    if (valset && valset.status === "ok") {
+    const valset = snapshot || unavailableValidatorSet();
+    renderValidatorOperator(document.getElementById("prof-validator-operator"), valset);
+    if (valset.status === "ok") {
         const cap = valset.active_valset_cap || 200;
         const floorMon = profileMonFromWei(valset.lowest_active_stake_wei);
         const floorTxt = floorMon != null ? ` · ${profileFmtCompact(floorMon)} MON floor` : "";
@@ -113,7 +111,7 @@ async function profileLoad() {
             `${valset.consensus_count ?? "?"} / ${cap}`,
             "prof-valset-sub",
             `epoch ${valset.epoch ?? "?"}${floorTxt}`);
-    } else if (valset) {
+    } else {
         profileSetText("prof-valset", "—", "prof-valset-sub",
             valset.error || "snapshot probe has not produced a result yet");
     }

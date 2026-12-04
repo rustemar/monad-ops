@@ -262,6 +262,12 @@ per 10 s by default (`[api]` in the config). Over the limit you get
 - `GET /api/window_summary?from_ts_ms=&to_ts_ms=&include_blocks=`
   — single-call post-event report.
 - `GET /api/probes` — sanitized host-probe status.
+- `GET /api/validator_set` — active and waiting validator counts. Set
+  `validator_id` under `[validator_set]` to publish an operator’s active
+  membership and voting weight alongside the epoch and finalized block.
+  During epoch handover the reading uses the active snapshot. A confirmed
+  nonmember has zero weight. Unknown membership or weight is returned as
+  `null`. The ID and wei amount are decimal strings.
 - `GET /api/changes` — recent commits of the running checkout, and
   whether the process is behind it.
 - `GET /api/status/errors` — HTTP error counters plus `parse_drift`:

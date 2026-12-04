@@ -31,6 +31,9 @@ _SEL_CONSENSUS_SET = "0xfb29b729"
 _SEL_SNAPSHOT_SET = "0xde66a368"
 _SEL_EXECUTION_SET = "0x7cb074df"
 _MAX_SET_PAGES = 10
+_BLOCK_QUANTITY = re.compile(r"0x(?:0|[1-9a-fA-F][0-9a-fA-F]*)")
+_FINALIZED_NUMBER = re.compile(r"0x(?:0|[1-9a-f][0-9a-f]{0,15})")
+_BLOCK_HASH = re.compile(r"0x[0-9a-fA-F]{64}")
 
 # Protocol constants from the staking API reference. Static — change
 # only requires touching one file when the protocol bumps them.
@@ -45,7 +48,7 @@ class ValidatorSetSnapshot:
     """Active validator set at a point in time.
 
     ``status`` is one of:
-      * ``"ok"`` — both membership lists complete; the stake lookup is optional
+      * ``"ok"`` — both membership lists complete; stake lookups can still fail
       * ``"unknown"`` — probe failed (RPC down, malformed reply, etc.);
         ``error`` carries the reason
     """
@@ -57,14 +60,20 @@ class ValidatorSetSnapshot:
     lowest_active_stake_wei: int | None
     status: str
     error: str | None = None
+    finalized_block: int | None = None
+    validator_id: int | None = None
+    validator_active: bool | None = None
+    validator_weight_wei: int | None = None
 
     @classmethod
     def unknown(
         cls, error: str, *, epoch: int | None = None, in_epoch_delay: bool = False,
+        finalized_block: int | None = None, validator_id: int | None = None,
     ) -> ValidatorSetSnapshot:
         return cls(epoch=epoch, in_epoch_delay=in_epoch_delay, consensus_count=None,
                    execution_count=None, bench_count=None, lowest_active_stake_wei=None,
-                   status="unknown", error=error)
+                   status="unknown", error=error,
+                   finalized_block=finalized_block, validator_id=validator_id)
 
 
 def _rpc_call_sync(url: str, method: str, params: list, timeout: float) -> object:
@@ -131,7 +140,10 @@ async def _fetch_set(
     return None
 
 
-def _active_stake(words: list[int], *, in_epoch_delay: bool) -> int | None:
+async def _fetch_active_stake(
+    url: str, validator_id: int, block: str, timeout: float, *, in_epoch_delay: bool,
+) -> int | None:
+    words = await _staking_words(url, _SEL_GET_VALIDATOR + f"{validator_id:064x}", block, timeout)
     # getValidator has twelve head words followed by two ABI-encoded byte strings.
     # Check both tails before trusting the stake field in a possibly truncated reply.
     tail = 12
@@ -148,14 +160,30 @@ async def fetch_validator_set(
     *,
     rpc_url: str,
     timeout_sec: float = 10.0,
+    validator_id: int | None = None,
 ) -> ValidatorSetSnapshot:
-    """Read both sets and the cutoff at the same height, including during epoch handover."""
-    block = await _rpc(rpc_url, "eth_blockNumber", [], timeout_sec)
-    if not isinstance(block, str) or not re.fullmatch(r"0x(?:0|[1-9a-fA-F][0-9a-fA-F]*)", block):
-        return ValidatorSetSnapshot.unknown("block number probe failed")
+    """Pin each read to one height. A configured validator requires a finalized block."""
+    if validator_id is None:
+        block = await _rpc(rpc_url, "eth_blockNumber", [], timeout_sec)
+        if not isinstance(block, str) or not _BLOCK_QUANTITY.fullmatch(block):
+            return ValidatorSetSnapshot.unknown("block number probe failed")
+        finalized = None
+    else:
+        header = await _rpc(rpc_url, "eth_getBlockByNumber", ["finalized", False], timeout_sec)
+        if not isinstance(header, dict):
+            header = {}
+        block = header.get("number")
+        block_hash = header.get("hash")
+        if (not isinstance(block, str) or not _FINALIZED_NUMBER.fullmatch(block)
+                or not isinstance(block_hash, str) or not _BLOCK_HASH.fullmatch(block_hash)):
+            return ValidatorSetSnapshot.unknown(
+                "finalized block unavailable", validator_id=validator_id,
+            )
+        finalized = int(block, 16)
     words = await _staking_words(rpc_url, _SEL_GET_EPOCH, block, timeout_sec)
     if len(words) != 2 or words[0] >= 2**64 or words[1] not in (0, 1):
-        return ValidatorSetSnapshot.unknown("getEpoch probe failed")
+        return ValidatorSetSnapshot.unknown("getEpoch probe failed", finalized_block=finalized,
+                                            validator_id=validator_id)
     epoch, delay = words[0], bool(words[1])
     # At the boundary the contract prepares the next consensus set. Until the
     # epoch switches, this_epoch_valset() and this_epoch_view() use the snapshot.
@@ -164,15 +192,30 @@ async def fetch_validator_set(
     execution = await _fetch_set(rpc_url, _SEL_EXECUTION_SET, block, timeout_sec)
     if active is None or execution is None:
         return ValidatorSetSnapshot.unknown("validator-set paging failed",
-                                            epoch=epoch, in_epoch_delay=delay)
+                                            epoch=epoch, in_epoch_delay=delay,
+                                            finalized_block=finalized, validator_id=validator_id)
 
     lowest_wei = None
     if active:
         # The contract stores both epoch sets in descending stake order.
-        words = await _staking_words(
-            rpc_url, _SEL_GET_VALIDATOR + f"{active[-1]:064x}", block, timeout_sec,
+        lowest_wei = await _fetch_active_stake(
+            rpc_url, active[-1], block, timeout_sec, in_epoch_delay=delay,
         )
-        lowest_wei = _active_stake(words, in_epoch_delay=delay)
+    member: bool | None = None
+    weight: int | None = None
+    if validator_id is not None:
+        if validator_id not in active:
+            member, weight = False, 0
+        else:
+            # Share the cutoff response when it already describes this validator.
+            if validator_id == active[-1]:
+                weight = lowest_wei
+            else:
+                weight = await _fetch_active_stake(
+                    rpc_url, validator_id, block, timeout_sec, in_epoch_delay=delay,
+                )
+            if weight is not None:
+                member = True
     return ValidatorSetSnapshot(
         epoch=epoch,
         in_epoch_delay=delay,
@@ -180,5 +223,9 @@ async def fetch_validator_set(
         execution_count=len(execution),
         bench_count=len(set(execution).difference(active)),
         lowest_active_stake_wei=lowest_wei,
+        finalized_block=finalized,
+        validator_id=validator_id,
+        validator_active=member,
+        validator_weight_wei=weight,
         status="ok",
     )

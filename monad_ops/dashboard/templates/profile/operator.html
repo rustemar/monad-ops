@@ -23,7 +23,7 @@
     <link rel="manifest" href="/manifest.json">
     <link rel="stylesheet" href="/static/app.css?v={{ asset_version }}">
 </head>
-<body>
+<body data-chain="{{ operator.chain }}" data-validator-id="{{ validator_id or '' }}">
     <header class="top">
         <div class="top-inner">
             <div class="brand">
@@ -98,6 +98,7 @@
                     <div class="profile-label">active validator set</div>
                     <div class="profile-val" id="prof-valset">—</div>
                     <div class="profile-sub" id="prof-valset-sub">current epoch</div>
+                    <div class="validator-operator" id="prof-validator-operator" hidden></div>
                 </div>
             </div>
         </section>
@@ -135,6 +136,7 @@
         <a href="/incidents/recovery-path-assertion" class="footlink">incidents</a>
     </footer>
 
+    <script src="/static/validator-operator.js?v={{ asset_version }}" defer></script>
     <script src="/static/profile.js?v={{ asset_version }}" defer></script>
 </body>
 </html>

@@ -32,7 +32,7 @@ from monad_ops.collector.journal import TailError, tail_execution_blocks
 from monad_ops.collector.probes import run_all_probes
 from monad_ops.collector.process_restart import poll_invocations
 from monad_ops.collector.reference_rpc import fetch_reference_block, reference_poll_interval_sec
-from monad_ops.collector.validator_set import fetch_validator_set
+from monad_ops.collector.validator_set import ValidatorSetSnapshot, fetch_validator_set
 from monad_ops.collector.version import fetch_version_status
 from monad_ops.config import Config, load_config
 from monad_ops.enricher import EnrichmentWorker, ReceiptsClient
@@ -391,6 +391,27 @@ async def _probe_loop(config: Config, state: State, sink: AlertSink) -> None:
         except Exception as e:  # noqa: BLE001
             log.error("probe_loop.error", exc=str(e))
         await asyncio.sleep(60)
+
+
+async def _poll_validator_set(config: Config, state: State) -> None:
+    cfg = config.validator_set
+    try:
+        snapshot = await fetch_validator_set(
+            rpc_url=config.node.rpc_url, timeout_sec=cfg.timeout_sec, validator_id=cfg.validator_id,
+        )
+    except Exception as e:  # noqa: BLE001
+        log.error("validator_set.error", exc=str(e))
+        snapshot = ValidatorSetSnapshot.unknown("validator set unavailable",
+                                                validator_id=cfg.validator_id)
+    state.set_validator_set(snapshot)
+    log.debug(
+        "validator_set.tick",
+        epoch=snapshot.epoch,
+        consensus_count=snapshot.consensus_count,
+        execution_count=snapshot.execution_count,
+        status=snapshot.status,
+        error=snapshot.error,
+    )
 
 
 async def _retention_loop(config: Config, storage: Storage) -> None:
@@ -882,22 +903,7 @@ async def _cmd_run(args: argparse.Namespace) -> int:
         cfg = config.validator_set
         await asyncio.sleep(30)
         while True:
-            try:
-                snapshot = await fetch_validator_set(
-                    rpc_url=config.node.rpc_url,
-                    timeout_sec=cfg.timeout_sec,
-                )
-                state.set_validator_set(snapshot)
-                log.debug(
-                    "validator_set.tick",
-                    epoch=snapshot.epoch,
-                    consensus_count=snapshot.consensus_count,
-                    execution_count=snapshot.execution_count,
-                    status=snapshot.status,
-                    error=snapshot.error,
-                )
-            except Exception as e:  # noqa: BLE001
-                log.error("validator_set.error", exc=str(e))
+            await _poll_validator_set(config, state)
             await asyncio.sleep(max(60, int(cfg.poll_interval_sec)))
 
     async def contract_hour_loop():

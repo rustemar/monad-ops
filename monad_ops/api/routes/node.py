@@ -11,6 +11,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
 from monad_ops.api.context import ApiContext
+from monad_ops.collector.validator_set import ValidatorSetSnapshot
 
 # The probes loop runs every ~30 s host-side.
 _PROBES_TTL = 60.0
@@ -153,47 +154,43 @@ def build_router(ctx: ApiContext) -> APIRouter:
         epoch, including during the handover. The bench counts execution-set
         members outside that active set. All readings come from one height.
 
-        Public-safe: returns only protocol constants + on-chain counts
-        + the cutoff stake (already public via the precompile). No host
-        metadata or peer-level identity.
+        When a public staking ID is configured, operator membership and voting
+        weight use the same finalized height as the set. Numeric IDs and wei
+        amounts are decimal strings so browser clients retain their precision.
         """
-        async def _load():
-            snapshot, checked_at = ctx.state.validator_set()
-            if snapshot is None:
-                return {
-                    "enabled": ctx.config.validator_set.enabled,
-                    "status": "unknown",
-                    "error": "validator_set probe has not run yet",
-                    "checked_at": None,
-                    "epoch": None,
-                    "in_epoch_delay": False,
-                    "consensus_count": None,
-                    "execution_count": None,
-                    "bench_count": None,
-                    "lowest_active_stake_wei": None,
-                    "active_valset_cap": 200,
-                    "active_validator_stake_mon": 10_000_000,
-                    "min_auth_address_stake_mon": 100_000,
-                }
-            return {
-                "enabled": ctx.config.validator_set.enabled,
-                "status": snapshot.status,
-                "error": snapshot.error,
-                "checked_at": checked_at,
-                "epoch": snapshot.epoch,
-                "in_epoch_delay": snapshot.in_epoch_delay,
-                "consensus_count": snapshot.consensus_count,
-                "execution_count": snapshot.execution_count,
-                "bench_count": snapshot.bench_count,
-                "lowest_active_stake_wei": (
-                    str(snapshot.lowest_active_stake_wei)
-                    if snapshot.lowest_active_stake_wei is not None else None
-                ),
-                "active_valset_cap": 200,
-                "active_validator_stake_mon": 10_000_000,
-                "min_auth_address_stake_mon": 100_000,
+        snapshot, checked_at = ctx.state.validator_set()
+        if snapshot is None:
+            snapshot = ValidatorSetSnapshot.unknown(
+                "validator_set probe has not run yet",
+                validator_id=ctx.config.validator_set.validator_id,
+            )
+        operator = None
+        if ctx.config.validator_set.enabled and snapshot.validator_id is not None:
+            weight = snapshot.validator_weight_wei
+            operator = {
+                "id": str(snapshot.validator_id),
+                "active": snapshot.validator_active,
+                "weight_wei": str(weight) if weight is not None else None,
             }
-        payload = await ctx.cached("validator_set", 30.0, (), _load)
-        return JSONResponse(payload)
+        return JSONResponse({
+            "enabled": ctx.config.validator_set.enabled,
+            "status": snapshot.status,
+            "error": snapshot.error,
+            "checked_at": checked_at,
+            "operator": operator,
+            "finalized_block": snapshot.finalized_block,
+            "epoch": snapshot.epoch,
+            "in_epoch_delay": snapshot.in_epoch_delay,
+            "consensus_count": snapshot.consensus_count,
+            "execution_count": snapshot.execution_count,
+            "bench_count": snapshot.bench_count,
+            "lowest_active_stake_wei": (
+                str(snapshot.lowest_active_stake_wei)
+                if snapshot.lowest_active_stake_wei is not None else None
+            ),
+            "active_valset_cap": 200,
+            "active_validator_stake_mon": 10_000_000,
+            "min_auth_address_stake_mon": 100_000,
+        })
 
     return router

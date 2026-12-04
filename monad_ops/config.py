@@ -298,18 +298,14 @@ class LabelsConfig(BaseModel):
 class ValidatorSetConfig(BaseModel):
     """Active validator-set snapshot on the public dashboard.
 
-    Polls the staking precompile (``0x...1000``) via the local node's
-    RPC every ``poll_interval_sec``. The set itself changes on epoch
-    boundaries (~5.5h on testnet), so a 5-min cadence is generous.
-    Mirrors the validator-set block already rendered in
-    ``monitoring/monad_monitor.py`` Telegram heartbeats — same data,
-    public surface.
-
-    ``enabled=false`` disables both the loop and the API endpoint.
+    Poll the staking precompile for aggregate set counts. Setting validator_id
+    also publishes that validator's membership and voting weight at a finalized
+    height. Disabling the poll leaves the API in its initial unknown state.
     """
     enabled: bool = True
     poll_interval_sec: int = 300
     timeout_sec: float = 10.0
+    validator_id: int | None = Field(default=None, strict=True, ge=1, lt=2**64)
 
 
 class VersionWatchConfig(BaseModel):

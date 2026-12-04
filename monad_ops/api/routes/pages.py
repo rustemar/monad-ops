@@ -67,13 +67,24 @@ def build_router(
     None when rate limiting is off."""
     router = APIRouter()
 
+    validator_set = ctx.config.validator_set
+    public_validator_id = (
+        str(validator_set.validator_id)
+        if validator_set.enabled and validator_set.validator_id is not None else None
+    )
+
     @router.api_route("/", methods=["GET", "HEAD"])
     async def root(request: Request):
         # Starlette >= 0.29 expects (request, name, context) signature.
         return templates.TemplateResponse(
             request,
             "index.html",
-            {"node_name": ctx.config.node.name, "asset_version": asset_version},
+            {
+                "node_name": ctx.config.node.name,
+                "asset_version": asset_version,
+                "operator_chain": ctx.config.operator.chain,
+                "validator_id": public_validator_id,
+            },
         )
 
     @router.api_route("/alerts", methods=["GET", "HEAD"])
@@ -172,6 +183,7 @@ def build_router(
             {
                 "asset_version": asset_version,
                 "operator": op,
+                "validator_id": public_validator_id,
             },
         )
 

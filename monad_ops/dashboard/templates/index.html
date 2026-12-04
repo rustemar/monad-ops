@@ -38,7 +38,7 @@
     }
     </script>
 </head>
-<body>
+<body data-chain="{{ operator_chain }}" data-validator-id="{{ validator_id or '' }}">
     <header class="top">
         <div class="top-inner">
             <h1 class="visually-hidden">monad-ops dashboard — {{ node_name }}</h1>
@@ -441,10 +441,12 @@
                     <span class="card-hint" id="validator-set-hint">staking precompile · refreshed every 5 min</span>
                 </div>
                 <div class="version-row" id="validator-set-row" tabindex="0" role="button"
-                     aria-label="open active validator-set detail">
+                     aria-label="open active validator-set detail"
+                     aria-describedby="validator-set-line validator-set-operator">
                     <span class="version-status" id="validator-set-status">…</span>
                     <span class="version-line" id="validator-set-line">querying staking precompile…</span>
                     <span class="version-extras" id="validator-set-extras"></span>
+                    <div class="validator-operator" id="validator-set-operator" hidden></div>
                 </div>
             </div>
         </section>
@@ -587,6 +589,7 @@
     </footer>
 
     <script src="/static/vendor/chart.umd.min.js?v={{ asset_version }}"></script>
+    <script src="/static/validator-operator.js?v={{ asset_version }}"></script>
     <script src="/static/app.js?v={{ asset_version }}"></script>
 </body>
 </html>
