@@ -1963,9 +1963,7 @@ function updateIntegrity(d) {
     const n = d.reorg_count ?? 0;
     const recent24h = d.recent_reorgs_24h ?? 0;
     count.textContent = String(n);
-    // Pluralize "reorg"/"reorgs" so n=1 reads cleanly ("1 reorg" not
-    // "1 reorgs"). iter-5 audit §A3 polish item.
-    label.textContent = `${n === 1 ? "reorg" : "reorgs"} observed since process start`;
+    label.textContent = `recorded pre-finalization ${n === 1 ? "divergence" : "divergences"}`;
 
     // Recent-24h chip. Operationally more interesting than lifetime —
     // single reorgs are background noise, recent activity is what an
@@ -2001,8 +1999,9 @@ function updateIntegrity(d) {
 
     if (n === 0) {
         card.classList.remove("has-reorg");
-        detail.textContent = d.blocks_seen
-            ? `no reorgs across ${fmtInt(d.blocks_seen)} blocks since process start`
+        const blocks = d.blocks_seen;
+        detail.textContent = blocks
+            ? `no divergences in ${fmtInt(blocks)} ${blocks === 1 ? "block" : "blocks"} since process start`
             : "collecting…";
         return;
     }
@@ -2012,7 +2011,7 @@ function updateIntegrity(d) {
         : "—";
     const short = (id) => id && id.length > 16 ? `${id.slice(0,10)}…${id.slice(-6)}` : (id || "—");
     detail.textContent =
-        `last reorg: block #${fmtInt(d.last_reorg_number)} ` +
+        `last divergence: block #${fmtInt(d.last_reorg_number)} ` +
         `${when} — id changed ${short(d.last_reorg_old_id)} → ${short(d.last_reorg_new_id)}`;
 }
 

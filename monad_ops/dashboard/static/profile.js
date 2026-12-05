@@ -74,7 +74,7 @@ async function profileLoad() {
             "prof-reorgs",
             `${profileFmtInt(reorgsTotal)} / ${profileFmtInt(reorgs24h)}`,
             "prof-reorgs-sub",
-            `lifetime · last 24 h`
+            "recorded · last 24 h"
         );
         const vtp = state.consensus && state.consensus.validator_timeout_pct_5m;
         profileSetText("prof-vtp", profileFmtPct(vtp));

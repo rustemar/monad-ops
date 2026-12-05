@@ -261,7 +261,8 @@ zcat reorg-27868954.jsonl.gz | head -3</code></pre>
                 <li><code>blocks_per_sec_1m</code>, <code>tx_per_sec_1m</code>, <code>gas_per_sec_1m</code> — 60 s moving averages.</li>
                 <li><code>rtp_avg_1m</code>, <code>rtp_avg_5m</code>, <code>rtp_max_1m</code> — retry-rate rolling stats (0–100).</li>
                 <li><code>tps_effective_peak_1m</code>, <code>gas_per_sec_effective_peak_1m</code> — peak per-block throughput, not averaged over idle gaps between blocks.</li>
-                <li><code>reorg_count</code>, <code>last_reorg_number</code>, <code>last_reorg_old_id</code>, <code>last_reorg_new_id</code> — chain-integrity counters.</li>
+                <li><code>reorg_count</code> — recorded pre-finalization block divergences, including saved history when persistence is enabled.</li>
+                <li><code>last_reorg_number</code>, <code>last_reorg_old_id</code>, <code>last_reorg_new_id</code> — latest recorded divergence.</li>
                 <li><code>epoch</code> — <code>{number, blocks_in, typical_length, eta_sec}</code>. <code>typical_length</code> is learned empirically from closed epochs.</li>
             </ul>
 

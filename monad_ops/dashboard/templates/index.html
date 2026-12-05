@@ -460,13 +460,14 @@
                 <div class="integrity-body" id="integrity-body">
                     <div class="integrity-counter">
                         <span class="integrity-num" id="integrity-count">—</span>
-                        <span class="integrity-label" id="integrity-label">reorgs observed since process start</span>
+                        <span class="integrity-label" id="integrity-label">recorded pre-finalization divergences</span>
                         <span class="integrity-recent" id="integrity-recent" hidden></span>
                     </div>
                     <div class="integrity-detail" id="integrity-detail">—</div>
                 </div>
                 <div class="integrity-note">
-                    The counter reflects pre-finalization block-id divergence at
+                    When persistence is enabled, the counter includes saved history.
+                    It tracks pre-finalization block-id divergence at
                     the execution layer — observed when the same block number
                     arrives with a different exec-layer id. HotStuff-2 expected
                     behaviour at depth 0–1; the canonical chain finalizes
