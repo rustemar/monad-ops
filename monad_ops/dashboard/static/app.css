@@ -141,14 +141,6 @@ html, body {
 .status.warn .dot { background: var(--warn); }
 .status.crit .dot { background: var(--crit); }
 
-/* Health pill is now an anchor — operators who see CRITICAL in the
-   header instinctively click it expecting to learn what's wrong.
-   Before iter-6 it was a non-interactive <div>. Now it's an <a>
-   with a stable href to /alerts?severity=critical as a fallback; a
-   JS click-handler (app.js) intercepts on the dashboard and smooth-
-   scrolls to the incidents card instead, so the user stays in context
-   when the critical is visible on the same page. Keyboard: Tab + Enter
-   works for free via anchor semantics. */
 a.health-pill-link {
     /* Anchor base reset — no underline, inherit color from .status */
     text-decoration: none; color: var(--text-dim);
@@ -931,6 +923,11 @@ table.contracts.history .col-rule { width: 170px; }
 #incidents-card.has-incidents {
     border-color: rgba(255,107,107,0.45);
     box-shadow: 0 0 0 1px rgba(255,107,107,0.15) inset;
+}
+#current-warning {
+    outline: 1px solid var(--warn);
+    outline-offset: -1px;
+    border-radius: 4px;
 }
 .incidents {
     list-style: none; padding: 0; margin: 0;

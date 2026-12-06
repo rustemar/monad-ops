@@ -1,7 +1,5 @@
 """Optional Chromium contract test for the dashboard's staking consumers."""
 
-from pathlib import Path
-from shutil import which
 from urllib.parse import urlsplit
 
 import pytest
@@ -10,17 +8,6 @@ from fastapi.testclient import TestClient
 from monad_ops.api.app import build_app
 from monad_ops.config import Config, NodeConfig, OperatorConfig
 from monad_ops.state import State
-
-
-@pytest.fixture(scope="module")
-def browser():
-    playwright = pytest.importorskip("playwright.sync_api")
-    with playwright.sync_playwright() as pw:
-        exe = which("google-chrome") or pw.chromium.executable_path
-        if not Path(exe).is_file():
-            pytest.skip("Chromium is required for the visitor test")
-        with pw.chromium.launch(executable_path=exe) as instance:
-            yield instance
 
 
 @pytest.mark.parametrize(("width", "chain", "unit"), [

@@ -724,26 +724,40 @@ function codeColorChip(alert) {
     return `<span class="cc cc-${c}">CODE ${c.toUpperCase()}</span>`;
 }
 
-// Health-pill click handler: operators instinctively tap the status
-// pill in the header when they see CRITICAL, expecting to learn what
-// failed. On the dashboard, the incidents card is visible on the same
-// page — intercept the anchor navigation and smooth-scroll there.
-// The `href="/alerts?severity=critical"` remains as a fallback: on any
-// page without #incidents-card (e.g. if the pill is ever reused on a
-// different template), keyboard / right-click / ctrl-click all still
-// do the sensible thing. Wired once on DOMContentLoaded.
+// Follow the alert on this page when it is available. The href is the
+// matching history view for new tabs and for pages without that alert.
 (function wireHealthPill() {
     const pill = document.getElementById("health-pill");
     if (!pill) return;
     pill.addEventListener("click", (e) => {
-        const target = document.getElementById("incidents-card");
-        if (!target) return; // no card on this page — let href navigate
-        // Honor common "open-in-new-tab" intents
-        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1) return;
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+        let target = null;
+        if (pill.classList.contains("warn")) target = document.getElementById("current-warning");
+        if (pill.classList.contains("crit") && document.querySelector("#incidents-list .kind.critical")) {
+            target = document.getElementById("incidents-card");
+        }
+        if (!target) return;
         e.preventDefault();
-        target.scrollIntoView({ behavior: "smooth", block: "start" });
+        target.scrollIntoView({ behavior: _PREFERS_REDUCED_MOTION ? "instant" : "smooth", block: "start" });
     });
 })();
+
+const HEALTH_LINKS = {
+    critical: { tone: "crit", href: "/alerts?severity=critical", action: "view critical incidents" },
+    warning: { tone: "warn", href: "/alerts?severity=warn&window=86400", action: "view the latest warning" },
+    healthy: { tone: "ok", href: "/alerts", action: "view alert history" },
+    disconnected: { href: "/alerts", action: "view alert history" },
+};
+
+function setHealthPill(status) {
+    const pill = document.getElementById("health-pill");
+    const { tone, href, action } = HEALTH_LINKS[status];
+    pill.classList.remove("ok", "warn", "crit");
+    if (tone) pill.classList.add(tone);
+    pill.href = href;
+    pill.setAttribute("aria-label", `${status} · ${action}`);
+    pill.querySelector(".label").textContent = status;
+}
 
 function updateMaintenancePill(data) {
     const pill = document.getElementById("maint-pill");
@@ -755,10 +769,7 @@ function updateMaintenancePill(data) {
     pill.hidden = false;
 }
 
-function updateHealth(data) {
-    updateMaintenancePill(data);
-    const pill = document.getElementById("health-pill");
-    pill.classList.remove("ok", "warn", "crit");
+function updateHealth(alerts) {
     // current_alerts is an append-only buffer; a rule can have e.g. warn
     // then recovered. Per-rule latest state wins — otherwise an old warn
     // keeps pinning worst at 2 forever after the rule has recovered.
@@ -767,22 +778,23 @@ function updateHealth(data) {
     // RECOVERED, so without a time bound their last state = CRITICAL
     // forever and the pill stays red across restarts. Drop events
     // older than the fresh-incident window before reducing to worst.
-    const order = {recovered: 0, info: 1, warn: 2, critical: 3};
     const nowMs = Date.now();
     const latestByRule = new Map();
-    for (const a of (data.current_alerts || [])) {
+    for (const a of alerts) {
         if (!isFreshIncident(a, nowMs)) continue;
         const key = a.key || a.rule || "_";
         latestByRule.set(key, a);
     }
-    let worst = 0;
+    let warning = null;
     for (const a of latestByRule.values()) {
-        worst = Math.max(worst, order[a.severity] ?? 0);
+        if (a.severity === "critical") {
+            setHealthPill("critical");
+            return null;
+        }
+        if (a.severity === "warn" && (!warning || a.ts_ms >= warning.ts_ms)) warning = a;
     }
-    const labelEl = pill.querySelector(".label");
-    if (worst >= 3) { pill.classList.add("crit"); labelEl.textContent = "critical"; }
-    else if (worst >= 2) { pill.classList.add("warn"); labelEl.textContent = "warning"; }
-    else { pill.classList.add("ok"); labelEl.textContent = "healthy"; }
+    setHealthPill(warning ? "warning" : "healthy");
+    return warning;
 }
 
 let _dataStartMs = null;
@@ -878,15 +890,15 @@ async function fetchState() {
         document.getElementById("seen").textContent = `${fmtInt(d.blocks_seen)} blocks seen`;
         document.getElementById("ts").textContent = _fmtLocal(Date.now()) + " " + _tzShort;
 
-        updateHealth(d);
-        renderAlerts(d.current_alerts || []);
+        updateMaintenancePill(d);
+        const alerts = d.current_alerts || [];
+        renderAlerts(alerts, updateHealth(alerts));
     } catch (e) {
         // AbortError fires when a newer poll superseded this one; not
         // a disconnect — the in-flight request was cancelled by design.
         if (e && e.name === "AbortError") return;
-        const pill = document.getElementById("health-pill");
-        pill.classList.remove("ok", "warn", "crit");
-        pill.querySelector(".label").textContent = "disconnected";
+        setHealthPill("disconnected");
+        document.getElementById("current-warning")?.removeAttribute("id");
         updateLastBlockAge(null);
         setLagVal("lag-delta", "—", "val-unknown");
         document.getElementById("lag-sub").textContent = "Comparison unavailable · dashboard disconnected";
@@ -959,7 +971,7 @@ function _reorgTraceBtnHtml(blockNumber) {
     return html;
 }
 
-function renderAlerts(alerts) {
+function renderAlerts(alerts, warning) {
     const list = document.getElementById("alerts-list");
     document.getElementById("alerts-count").textContent = `${alerts.length}`;
     if (!alerts.length) {
@@ -979,7 +991,7 @@ function renderAlerts(alerts) {
         const detailHtml = a.detail ? " — " + _linkifyBlockRefs(escapeHTML(a.detail), a.rule) : "";
         const traceBtn = isReorg ? _reorgTraceBtnHtml(bn) : "";
         return `
-        <li>
+        <li${a === warning ? ' id="current-warning"' : ""}>
             <time class="alert-ts" datetime="${timeAttr}" title="${escapeHTML(fullTs)}">${escapeHTML(timeStr)}</time>
             <span class="sev-cc"><span class="sev ${sevClass}">${escapeHTML(sev)}</span>${codeColorChip(a)}</span>
             <span class="rule">${escapeHTML(a.rule || "")}</span>
