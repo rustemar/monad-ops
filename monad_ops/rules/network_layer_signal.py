@@ -152,6 +152,30 @@ class NetworkLayerSignalRule:
     # CLEAR. Prevents a repeat WARN on every event past critical_count
     # while the gate keeps holding.
     _held_below_crit_emitted: bool = False
+    _restoring: bool = False
+    _observed_from: float | None = None
+    _observed_through: float | None = None
+
+    def restore_episode(self, transition: str | None) -> None:
+        """Resume a recorded episode with no assumed journal coverage."""
+        if transition in (Severity.WARN.value, Severity.CRITICAL.value):
+            self._state = Severity(transition)
+            self._restoring = True
+            self._held_below_crit_emitted = True
+
+    def observe_journal(self, ts_ms: int) -> None:
+        """Advance recovery coverage using timestamped BFT records."""
+        if not self._restoring or ts_ms <= 0:
+            return
+        ts = ts_ms / 1000.0
+        if self._observed_from is None:
+            self._observed_from = ts
+        if self._observed_through is None or ts > self._observed_through:
+            self._observed_through = ts
+
+    def journal_gap(self) -> None:
+        if self._restoring:
+            self._observed_from = self._observed_through = self._clear_since = None
 
     def on_event(
         self, event: ConsensusEvent, now_sec: float | None = None
@@ -173,6 +197,14 @@ class NetworkLayerSignalRule:
         return self._evaluate(now_sec if now_sec is not None else time.time())
 
     def _evaluate(self, now_sec: float) -> AlertEvent | None:
+        # A restarted rule can escalate on fresh errors immediately. Recovery
+        # requires a complete trailing window and then a confirmed quiet
+        # interval, both measured only through the last observed record.
+        warming = False
+        if self._restoring:
+            if self._observed_through is not None:
+                now_sec = min(now_sec, self._observed_through)
+            warming = self._observed_from is None or now_sec - self._observed_from < self.window_sec
         cutoff = now_sec - self.window_sec
         while self._events and self._events[0][0] < cutoff:
             self._events.popleft()
@@ -220,6 +252,8 @@ class NetworkLayerSignalRule:
             target = None
 
         prev = self._state
+        if warming and target != Severity.CRITICAL:
+            return None
 
         # De-escalation is gated twice before RECOVERED can fire.
         if target is None and prev in (Severity.WARN, Severity.CRITICAL):
@@ -239,6 +273,7 @@ class NetworkLayerSignalRule:
             self._state = None
             self._clear_since = None
             self._held_below_crit_emitted = False
+            self._restoring = False
             return AlertEvent(
                 rule="network_layer_signal",
                 severity=Severity.RECOVERED,

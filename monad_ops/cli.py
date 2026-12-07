@@ -34,7 +34,7 @@ from monad_ops.collector.process_restart import poll_invocations
 from monad_ops.collector.reference_rpc import fetch_reference_block, reference_poll_interval_sec
 from monad_ops.collector.validator_set import ValidatorSetSnapshot, fetch_validator_set
 from monad_ops.collector.version import fetch_version_status
-from monad_ops.config import Config, load_config
+from monad_ops.config import Config, NetworkLayerSignalRuleConfig, load_config
 from monad_ops.enricher import EnrichmentWorker, ReceiptsClient
 from monad_ops.labels import ContractLabels
 from monad_ops.parser import (
@@ -351,6 +351,24 @@ def _build_enrichment(
     return enricher, receipts_client
 
 
+def _build_network_signal_rule(
+    cfg: NetworkLayerSignalRuleConfig, storage: Storage | None,
+) -> NetworkLayerSignalRule:
+    rule = NetworkLayerSignalRule(
+        window_sec=cfg.window_sec,
+        warn_count=cfg.warn_count,
+        critical_count=cfg.critical_count,
+        warn_min_unique_peers=cfg.warn_min_unique_peers,
+        critical_min_unique_peers=cfg.critical_min_unique_peers,
+        warn_disarm_count=cfg.warn_disarm_count,
+        critical_disarm_count=cfg.critical_disarm_count,
+        recovery_confirm_sec=cfg.recovery_confirm_sec,
+    )
+    if storage is not None:
+        rule.restore_episode(storage.last_severity_before("network_layer_signal", time.time()))
+    return rule
+
+
 def _build_http_server(
     args: argparse.Namespace, config: Config, state: State,
     enricher: EnrichmentWorker | None,
@@ -553,16 +571,7 @@ async def _cmd_run(args: argparse.Namespace) -> int:
                 log.error("planner_stats.error", exc=str(e))
             await asyncio.sleep(86400)
 
-    nls = NetworkLayerSignalRule(
-        window_sec=config.rules.network_layer_signal.window_sec,
-        warn_count=config.rules.network_layer_signal.warn_count,
-        critical_count=config.rules.network_layer_signal.critical_count,
-        warn_min_unique_peers=config.rules.network_layer_signal.warn_min_unique_peers,
-        critical_min_unique_peers=config.rules.network_layer_signal.critical_min_unique_peers,
-        warn_disarm_count=config.rules.network_layer_signal.warn_disarm_count,
-        critical_disarm_count=config.rules.network_layer_signal.critical_disarm_count,
-        recovery_confirm_sec=config.rules.network_layer_signal.recovery_confirm_sec,
-    )
+    nls = _build_network_signal_rule(config.rules.network_layer_signal, storage)
     process_restart_rule = ProcessRestartRule()
     service_failure_rule = ServiceFailureRule()
 
@@ -684,8 +693,10 @@ async def _cmd_run(args: argparse.Namespace) -> int:
             idle_timeout_sec=config.tailer.idle_timeout_sec,
             max_respawns=config.tailer.max_respawns,
             respawn_window_sec=config.tailer.respawn_window_sec,
+            on_gap=nls.journal_gap,
         ):
             if isinstance(item, TailError):
+                nls.journal_gap()
                 if item.graceful:
                     log.info("consensus_tailer.graceful_exit", detail=item.message)
                 else:
@@ -708,6 +719,7 @@ async def _cmd_run(args: argparse.Namespace) -> int:
                     await _deliver_waltrace(wt_ev)
                 continue
             await state.add_consensus_event_async(item)
+            nls.observe_journal(item.ts_ms)
             ev = nls.on_event(item)
             if ev is not None:
                 await sink.deliver(ev)

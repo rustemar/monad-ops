@@ -25,7 +25,7 @@ in ``tail_raw_lines`` — see ``collector/journal.py``.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 
 from monad_ops.collector.journal import (
     DEFAULT_IDLE_TIMEOUT_SEC,
@@ -51,6 +51,7 @@ async def tail_consensus_events(
     max_respawns: int = DEFAULT_MAX_RESPAWNS,
     respawn_window_sec: float = DEFAULT_RESPAWN_WINDOW_SEC,
     spawn=asyncio.create_subprocess_exec,
+    on_gap: Callable[[], None] | None = None,
 ) -> AsyncIterator[ConsensusEvent | TailError]:
     """Yield consensus events from the bft journal: round advances + local timeouts.
 
@@ -72,6 +73,7 @@ async def tail_consensus_events(
         respawn_window_sec=respawn_window_sec,
         read_limit=_BFT_READ_LIMIT,
         spawn=spawn,
+        on_gap=on_gap,
     ):
         if isinstance(line, TailError):
             yield line

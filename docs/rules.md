@@ -240,6 +240,11 @@ the shape of its config:
   gate is what's holding it there. Set either to `1` to disable that
   tier's gate.
 
+With SQLite persistence enabled, an open episode resumes across a
+dashboard restart. It can still escalate on fresh errors. Recovery waits
+for one complete observed rolling window and then the configured quiet
+interval. A journal follow gap resets both observations.
+
 ```toml
 [rules.network_layer_signal]
 window_sec = 300

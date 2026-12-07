@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 
 import structlog
@@ -89,6 +89,7 @@ async def tail_raw_lines(
     read_limit: int = 64 * 1024,
     spawn=asyncio.create_subprocess_exec,
     now=time.monotonic,
+    on_gap: Callable[[], None] | None = None,
 ) -> AsyncIterator[str | TailError]:
     """Yield raw journal MESSAGE lines, self-healing a stalled follow.
 
@@ -97,7 +98,8 @@ async def tail_raw_lines(
     (``--lines=0``) — never replaying ``lookback`` history, because the
     consumer's in-memory counters are not idempotent and a replay would
     double-count. A respawn therefore drops at most ``idle_timeout_sec``
-    of lines.
+    of lines. If provided, ``on_gap`` signals that discontinuity before
+    the child is restarted.
 
     A genuine subprocess exit (EOF) is surfaced as ``TailError`` exactly
     as before. More than ``max_respawns`` respawns inside
@@ -134,6 +136,8 @@ async def tail_raw_lines(
                         # Follow went silent while the node is live —
                         # the handle stopped following. Drop to the
                         # respawn path (kill happens in `finally`).
+                        if on_gap is not None:
+                            on_gap()
                         break
                 else:
                     raw = await proc.stdout.readline()

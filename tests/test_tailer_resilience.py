@@ -90,11 +90,12 @@ async def test_respawns_on_stalled_follow_and_keeps_yielding():
     got: list[object] = []
     async for item in tail_raw_lines(
         "monad-execution", idle_timeout_sec=0.05, spawn=spawn,
+        on_gap=lambda: got.append("gap"),
     ):
         got.append(item)
 
     lines = [x for x in got if isinstance(x, str)]
-    assert lines == ["line-1", "line-2", "line-3"]
+    assert lines == ["line-1", "line-2", "gap", "line-3"]
     # Exactly one respawn: the original child plus one live re-tail.
     assert len(spawn.calls) == 2
     # The respawn must drop the lookback and tail live-only so the
