@@ -53,6 +53,17 @@ class _AlertEnvelopeMixin:
             ).fetchone()
         return None if row is None else str(row["severity"])
 
+    def latest_alert_transition(self, rule: str) -> str | None:
+        """Return the last recorded episode transition for a rule."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT severity FROM alerts WHERE rule = ? "
+                "AND severity IN ('warn', 'critical', 'recovered') "
+                "ORDER BY id DESC LIMIT 1",
+                (rule,),
+            ).fetchone()
+        return None if row is None else str(row["severity"])
+
     def alerts_between(
         self, since_sec: float, until_sec: float, *, before: float | None = None
     ) -> list[tuple[float, str, str, str]]:

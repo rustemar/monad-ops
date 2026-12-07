@@ -34,7 +34,7 @@ from monad_ops.collector.process_restart import poll_invocations
 from monad_ops.collector.reference_rpc import fetch_reference_block, reference_poll_interval_sec
 from monad_ops.collector.validator_set import ValidatorSetSnapshot, fetch_validator_set
 from monad_ops.collector.version import fetch_version_status
-from monad_ops.config import Config, NetworkLayerSignalRuleConfig, load_config
+from monad_ops.config import Config, load_config
 from monad_ops.enricher import EnrichmentWorker, ReceiptsClient
 from monad_ops.labels import ContractLabels
 from monad_ops.parser import (
@@ -352,8 +352,9 @@ def _build_enrichment(
 
 
 def _build_network_signal_rule(
-    cfg: NetworkLayerSignalRuleConfig, storage: Storage | None,
+    config: Config, storage: Storage | None,
 ) -> NetworkLayerSignalRule:
+    cfg = config.rules.network_layer_signal
     rule = NetworkLayerSignalRule(
         window_sec=cfg.window_sec,
         warn_count=cfg.warn_count,
@@ -365,7 +366,10 @@ def _build_network_signal_rule(
         recovery_confirm_sec=cfg.recovery_confirm_sec,
     )
     if storage is not None:
-        rule.restore_episode(storage.last_severity_before("network_layer_signal", time.time()))
+        rule.restore_episode(
+            storage.latest_alert_transition("network_layer_signal"),
+            journal_max_lag_sec=config.tailer.idle_timeout_sec,
+        )
     return rule
 
 
@@ -571,7 +575,7 @@ async def _cmd_run(args: argparse.Namespace) -> int:
                 log.error("planner_stats.error", exc=str(e))
             await asyncio.sleep(86400)
 
-    nls = _build_network_signal_rule(config.rules.network_layer_signal, storage)
+    nls = _build_network_signal_rule(config, storage)
     process_restart_rule = ProcessRestartRule()
     service_failure_rule = ServiceFailureRule()
 
@@ -719,8 +723,9 @@ async def _cmd_run(args: argparse.Namespace) -> int:
                     await _deliver_waltrace(wt_ev)
                 continue
             await state.add_consensus_event_async(item)
-            nls.observe_journal(item.ts_ms)
-            ev = nls.on_event(item)
+            now_sec = time.time()
+            nls.observe_journal(item.ts_ms, now_sec)
+            ev = nls.on_event(item, now_sec=now_sec)
             if ev is not None:
                 await sink.deliver(ev)
 

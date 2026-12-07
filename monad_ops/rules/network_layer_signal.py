@@ -152,29 +152,34 @@ class NetworkLayerSignalRule:
     # CLEAR. Prevents a repeat WARN on every event past critical_count
     # while the gate keeps holding.
     _held_below_crit_emitted: bool = False
-    _restoring: bool = False
+    _journal_max_lag_sec: float | None = None
     _observed_from: float | None = None
     _observed_through: float | None = None
 
-    def restore_episode(self, transition: str | None) -> None:
+    def restore_episode(self, transition: str | None, *, journal_max_lag_sec: float) -> None:
         """Resume a recorded episode with no assumed journal coverage."""
         if transition in (Severity.WARN.value, Severity.CRITICAL.value):
             self._state = Severity(transition)
-            self._restoring = True
+            self._journal_max_lag_sec = journal_max_lag_sec
             self._held_below_crit_emitted = True
 
-    def observe_journal(self, ts_ms: int) -> None:
+    def observe_journal(self, ts_ms: int, now_sec: float) -> None:
         """Advance recovery coverage using timestamped BFT records."""
-        if not self._restoring or ts_ms <= 0:
+        max_lag = self._journal_max_lag_sec
+        if max_lag is None or ts_ms <= 0:
             return
         ts = ts_ms / 1000.0
+        if not 0 <= now_sec - ts <= max_lag:
+            return
+        if self._observed_through is not None and ts - self._observed_through > max_lag:
+            self.journal_gap()
         if self._observed_from is None:
             self._observed_from = ts
         if self._observed_through is None or ts > self._observed_through:
             self._observed_through = ts
 
     def journal_gap(self) -> None:
-        if self._restoring:
+        if self._journal_max_lag_sec is not None:
             self._observed_from = self._observed_through = self._clear_since = None
 
     def on_event(
@@ -201,9 +206,13 @@ class NetworkLayerSignalRule:
         # requires a complete trailing window and then a confirmed quiet
         # interval, both measured only through the last observed record.
         warming = False
-        if self._restoring:
-            if self._observed_through is not None:
-                now_sec = min(now_sec, self._observed_through)
+        max_lag = self._journal_max_lag_sec
+        if max_lag is not None:
+            through = self._observed_through
+            if through is not None and not 0 <= now_sec - through <= max_lag:
+                self.journal_gap()
+            elif through is not None:
+                now_sec = through
             warming = self._observed_from is None or now_sec - self._observed_from < self.window_sec
         cutoff = now_sec - self.window_sec
         while self._events and self._events[0][0] < cutoff:
@@ -273,7 +282,7 @@ class NetworkLayerSignalRule:
             self._state = None
             self._clear_since = None
             self._held_below_crit_emitted = False
-            self._restoring = False
+            self._journal_max_lag_sec = None
             return AlertEvent(
                 rule="network_layer_signal",
                 severity=Severity.RECOVERED,

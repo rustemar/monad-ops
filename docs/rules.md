@@ -241,9 +241,11 @@ the shape of its config:
   tier's gate.
 
 With SQLite persistence enabled, an open episode resumes across a
-dashboard restart. It can still escalate on fresh errors. Recovery waits
-for one complete observed rolling window and then the configured quiet
-interval. A journal follow gap resets both observations.
+dashboard restart. It can still escalate on fresh errors, while warnings
+for the same open episode stay suppressed. Recovery waits for one
+complete live rolling window and then the configured quiet interval.
+A journal follow gap resets both observations, and stale or future
+records cannot advance recovery.
 
 ```toml
 [rules.network_layer_signal]
