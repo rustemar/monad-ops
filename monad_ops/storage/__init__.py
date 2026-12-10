@@ -88,6 +88,7 @@ CREATE TABLE IF NOT EXISTS alerts (
 );
 
 CREATE INDEX IF NOT EXISTS idx_alerts_ts ON alerts (ts);
+CREATE INDEX IF NOT EXISTS idx_alerts_rule ON alerts (rule);
 
 CREATE TABLE IF NOT EXISTS tx_enrichment (
     block_number     INTEGER NOT NULL,

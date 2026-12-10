@@ -1,6 +1,6 @@
 # Alerting rules
 
-monad-ops ships twelve rules. Each one consumes a typed stream — parsed
+Each monitoring rule consumes a typed stream — parsed
 `__exec_block` records, parsed monad-bft consensus events, or a poller's
 snapshots — and emits `AlertEvent`s. This page documents what every rule
 fires on, why it exists, and which `config.toml` keys tune it.

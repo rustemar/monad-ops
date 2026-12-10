@@ -107,8 +107,8 @@
                         <td>Recent in-memory alerts.</td>
                     </tr>
                     <tr>
-                        <td><code>GET /api/alerts/history?from_ts_ms=&amp;to_ts_ms=&amp;severity=&amp;code_color=&amp;limit=</code></td>
-                        <td>Persisted alerts from SQLite. Filter by severity (<code>warn</code>/<code>critical</code>/<code>info</code>/<code>recovered</code>) or by Foundation colour code (<code>red</code>/<code>orange</code>/<code>green</code>; green covers info and recovered). Not both.</td>
+                        <td><code>GET /api/alerts/history?from_ts_ms=&amp;to_ts_ms=&amp;severity=&amp;code_color=&amp;rule=&amp;limit=</code></td>
+                        <td>Persisted alerts from SQLite. Filter by severity (<code>warn</code>/<code>critical</code>/<code>info</code>/<code>recovered</code>) or by Foundation colour code (<code>red</code>/<code>orange</code>/<code>green</code>; green covers info and recovered). Either can be combined with an exact <code>rule</code> from an alert row, such as <code>network_layer_signal</code>, <code>assertion</code> or <code>probe:disk_usage</code>. Filters apply before the row limit.</td>
                     </tr>
                     <tr>
                         <td><code>GET /api/reorgs?limit=N</code></td>

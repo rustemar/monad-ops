@@ -85,6 +85,14 @@
                             </optgroup>
                         </select>
                     </label>
+                    <label>rule
+                        <select id="alerts-rule">
+                            <option value="">all</option>
+                            {% for rule in rules %}
+                            <option value="{{ rule }}">{{ 'Network signal (incl. WireAuth)' if rule == 'network_layer_signal' else rule }}</option>
+                            {% endfor %}
+                        </select>
+                    </label>
                     <label>limit
                         <select id="alerts-limit">
                             <option selected>100</option>

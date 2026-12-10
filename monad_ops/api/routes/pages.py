@@ -7,6 +7,8 @@ branded 404 handler stays in ``build_app``: it is app-wide, not a route.
 
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from fastapi.templating import Jinja2Templates
@@ -89,10 +91,12 @@ def build_router(
 
     @router.api_route("/alerts", methods=["GET", "HEAD"])
     async def alerts_page(request: Request):
+        storage = ctx.state.storage
+        rules = await asyncio.to_thread(storage.list_alert_rules) if storage else []
         return templates.TemplateResponse(
             request,
             "alerts.html",
-            {"node_name": ctx.config.node.name, "asset_version": asset_version},
+            {"node_name": ctx.config.node.name, "asset_version": asset_version, "rules": rules},
         )
 
     @router.api_route("/api/incidents/recovery-path-assertion", methods=["GET", "HEAD"])

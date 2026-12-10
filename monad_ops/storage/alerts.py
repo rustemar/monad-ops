@@ -208,18 +208,28 @@ class _AlertEnvelopeMixin:
             title=last["title"], detail=last["detail"],
         )
 
+    def list_alert_rules(self) -> list[str]:
+        """Rules present in public history, including older and probe-specific rules."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT DISTINCT rule FROM alerts WHERE rule != ? ORDER BY rule",
+                (_LEGACY_DEPLOY_RULE,),
+            ).fetchall()
+        return [r["rule"] for r in rows]
+
     def load_alerts_range(
         self,
         *,
         from_ts: float | None = None,
         to_ts: float | None = None,
+        rule: str | None = None,
         severity: str | Sequence[str] | None = None,
         limit: int = 500,
     ) -> list[StoredAlert]:
         """Filtered historical alert query for the /alerts page.
 
         Complements ``load_recent_alerts`` (a simple tail read) with a
-        time-window + severity filter. ``severity`` may be one value or
+        time-window, rule and severity filters. ``severity`` may be one value or
         several (a Foundation colour code maps onto more than one).
         Returns newest-first so the UI can stream rows without a second
         reverse pass.
@@ -232,6 +242,9 @@ class _AlertEnvelopeMixin:
         if to_ts is not None:
             where.append("ts <= ?")
             params.append(float(to_ts))
+        if rule is not None:
+            where.append("rule = ?")
+            params.append(rule)
         if severity:
             sevs = [severity] if isinstance(severity, str) else list(severity)
             where.append(f"severity IN ({','.join('?' * len(sevs))})")

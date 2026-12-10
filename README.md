@@ -251,9 +251,12 @@ per 10 s by default (`[api]` in the config). Over the limit you get
   reorg counter, reference-RPC lag).
 - `GET /api/blocks/sampled?from_ts_ms=&to_ts_ms=&points=300` —
   server-aggregated time-series for charts.
-- `GET /api/alerts/history?window=&severity=&limit=` — persisted
-  alerts; `code_color=red|orange|green` filters by Foundation colour
-  code instead.
+- `GET /api/alerts/history?rule=network_layer_signal&limit=3` returns the
+  three latest matching alerts. Use the exact stored `rule` value, such as
+  `assertion` or `probe:disk_usage`. Combine it with `from_ts_ms`,
+  `to_ts_ms` and either `severity` or `code_color=red|orange|green`.
+  The [/alerts page](https://ops.rustemar.dev/alerts?rule=network_layer_signal)
+  lists the rules recorded on the node and keeps filter choices in the URL.
 - `GET /api/reorgs` — all observed reorgs, newest-first.
 - `GET /api/reorgs/{block_number}?window=N` — per-event forensic
   trace (reorged block + ±N neighbors).

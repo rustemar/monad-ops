@@ -1,10 +1,9 @@
-// Alerts history page. Queries /api/alerts/history with window+severity
-// filters and renders a simple paginated table. Auto-refreshes while
-// viewing "last hour" or "last 6h" windows since those change; static
-// for larger windows to avoid surprise re-renders mid-read.
+// Alerts history page. Queries persisted events using the selected filters.
+// Refresh the last hour and last six hours while they are being viewed.
+// Longer windows stay still so they can be read without interruption.
 
 const AUTO_REFRESH_WINDOWS = new Set([3600, 21600]);
-let lastQueryMs = 0;
+let latestRequest = 0;
 
 const _tzShort = (() => {
     const s = new Intl.DateTimeFormat(undefined, { timeZoneName: "short" })
@@ -108,12 +107,14 @@ async function refreshJournalIndex() {
     } catch (_e) { /* network blip — keep last known set */ }
 }
 
-async function fetchHistory() {
+async function fetchHistory(filtersChanged = false) {
+    const request = ++latestRequest;
     const windowSec = parseInt(document.getElementById("alerts-window").value, 10);
     const sevChoice = document.getElementById("alerts-severity").value;
+    const rule = document.getElementById("alerts-rule").value;
     const limit = parseInt(document.getElementById("alerts-limit").value, 10);
-    const qs = new URLSearchParams({ limit: String(limit) });
-    if (windowSec > 0) qs.set("from_ts_ms", String(Date.now() - windowSec * 1000));
+    const qs = new URLSearchParams();
+    if (rule) qs.set("rule", rule);
     // "color:red" presets map onto the Foundation colour code rather
     // than one severity — GREEN is info + recovered together.
     const colorPreset = sevChoice.startsWith("color:") ? sevChoice.slice(6) : "";
@@ -126,6 +127,22 @@ async function fetchHistory() {
     const hint = document.getElementById("alerts-hint");
     const countPill = document.getElementById("alerts-count-pill").querySelector(".label");
 
+    if (filtersChanged) {
+        const url = new URL(location.href);
+        for (const key of ["window", "severity", "code_color", "rule", "limit"]) {
+            url.searchParams.delete(key);
+        }
+        for (const [key, value] of qs) url.searchParams.set(key, value);
+        if (windowSec) url.searchParams.set("window", String(windowSec));
+        if (limit !== 100) url.searchParams.set("limit", String(limit));
+        history.replaceState(null, "", url);
+        body.innerHTML = '<tr class="empty"><td colspan="4">loading…</td></tr>';
+        countPill.textContent = "—";
+        hint.textContent = "";
+    }
+    qs.set("limit", String(limit));
+    if (windowSec > 0) qs.set("from_ts_ms", String(Date.now() - windowSec * 1000));
+
     try {
         // Refresh the journal-availability index alongside the alerts
         // fetch so a fresh capture appears as soon as it's written.
@@ -133,7 +150,7 @@ async function fetchHistory() {
         const r = await fetch(`/api/alerts/history?${qs}`);
         if (!r.ok) throw new Error(r.statusText);
         const d = await r.json();
-        lastQueryMs = Date.now();
+        if (request !== latestRequest) return;
         document.getElementById("ts").textContent =
             _fmtLocal(Date.now()) + " " + _tzShort;
 
@@ -146,7 +163,7 @@ async function fetchHistory() {
         hint.textContent = `${wLabel}${sevLabel ? " · " + sevLabel : ""} · saved in local database`;
 
         if (!d.alerts || d.alerts.length === 0) {
-            body.innerHTML = '<tr class="empty"><td colspan="4">no alerts in window</td></tr>';
+            body.innerHTML = '<tr class="empty"><td colspan="4">no matching alerts</td></tr>';
             return;
         }
         const _SEV_OK = /^[a-z_-]+$/i;
@@ -190,6 +207,8 @@ async function fetchHistory() {
                 </tr>`;
         }).join("");
     } catch (e) {
+        if (request !== latestRequest) return;
+        countPill.textContent = "—";
         body.innerHTML = '<tr class="empty"><td colspan="4">query failed</td></tr>';
     }
 }
@@ -210,11 +229,20 @@ function _setSelectIfValid(selectId, val) {
     _setSelectIfValid("alerts-severity", p.get("severity"));
     if (p.get("code_color")) _setSelectIfValid("alerts-severity", "color:" + p.get("code_color"));
     _setSelectIfValid("alerts-limit",    p.get("limit"));
+    const rule = p.get("rule");
+    if (rule) {
+        const select = document.getElementById("alerts-rule");
+        // Preserve a bookmark even on a node which has never recorded this rule.
+        if (!Array.from(select.options).some(option => option.value === rule)) {
+            select.add(new Option(rule, rule));
+        }
+        select.value = rule;
+    }
 })();
 
-document.getElementById("alerts-window").addEventListener("change", fetchHistory);
-document.getElementById("alerts-severity").addEventListener("change", fetchHistory);
-document.getElementById("alerts-limit").addEventListener("change", fetchHistory);
+for (const id of ["alerts-window", "alerts-severity", "alerts-rule", "alerts-limit"]) {
+    document.getElementById(id).addEventListener("change", () => fetchHistory(true));
+}
 
 // CSV export (G4) — exports the visible table as a downloadable CSV.
 fetchHistory();

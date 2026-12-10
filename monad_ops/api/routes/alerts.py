@@ -66,13 +66,14 @@ def build_router(ctx: ApiContext) -> APIRouter:
         to_ts_ms: int | None = Query(None, ge=0),
         severity: str | None = Query(None, pattern="^(critical|warn|info|recovered)$"),
         code_color: str | None = Query(None, pattern="^(red|orange|green)$"),
+        rule: str | None = None,
         limit: int = Query(500, ge=1, le=5000),
     ) -> JSONResponse:
         """Historical alerts from persistent storage, filterable.
 
         Unlike /api/alerts (in-memory tail, cleared on restart), this
-        reads the sqlite `alerts` table with optional ts/severity
-        filters. ``code_color`` filters by the Foundation colour code
+        reads the sqlite `alerts` table with optional time, exact rule and
+        severity filters. ``code_color`` filters by the Foundation colour code
         instead (GREEN covers both info and recovered) and cannot be
         combined with ``severity``. Returns newest-first.
         """
@@ -88,6 +89,7 @@ def build_router(ctx: ApiContext) -> APIRouter:
         rows = ctx.state.storage.load_alerts_range(
             from_ts=(from_ts_ms / 1000.0) if from_ts_ms is not None else None,
             to_ts=(to_ts_ms / 1000.0) if to_ts_ms is not None else None,
+            rule=rule,
             severity=sev_filter,
             limit=limit,
         )
