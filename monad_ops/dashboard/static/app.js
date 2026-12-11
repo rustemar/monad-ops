@@ -1814,9 +1814,9 @@ function drawReorgEvents(sparse) {
             data: {
                 labels,
                 datasets: [
-                    { label: "single", data: single, backgroundColor: REORG_SINGLE_COLOR,
+                    { label: "INFO", data: single, backgroundColor: REORG_SINGLE_COLOR,
                       borderWidth: 0, stack: "reorg", categoryPercentage: 1.0, barPercentage: 1.0 },
-                    { label: "cluster", data: cluster, backgroundColor: REORG_CLUSTER_COLOR,
+                    { label: "WARN / CRITICAL", data: cluster, backgroundColor: REORG_CLUSTER_COLOR,
                       borderWidth: 0, stack: "reorg", categoryPercentage: 1.0, barPercentage: 1.0 },
                 ],
             },
@@ -1977,31 +1977,13 @@ function updateIntegrity(d) {
     count.textContent = String(n);
     label.textContent = `recorded pre-finalization ${n === 1 ? "divergence" : "divergences"}`;
 
-    // Recent-24h chip. Operationally more interesting than lifetime —
-    // single reorgs are background noise, recent activity is what an
-    // operator actually wants to see at a glance.
-    //
-    // Card colouring is driven by recent (not lifetime): a healthy node
-    // accumulates lifetime reorgs over time; colouring by lifetime would
-    // mean the card stays coloured forever. Post-2026-05-03 reframe,
-    // single divergences are INFO and clusters are WARN — there's no
-    // rule path that takes reorg events to CRITICAL, so the card never
-    // paints red. The orange tint kicks in at the cluster threshold
-    // (matches `cluster_threshold` default of 3) so the card severity
-    // tracks the rule severity rather than a separate scale.
     card.classList.remove("has-recent-reorg-warn", "has-recent-reorg-crit");
     const cluster24h = d.cluster_reorgs_24h ?? 0;
     if (recent24h > 0) {
         recent.hidden = false;
-        // Show cluster breakdown alongside total — operator can tell at a
-        // glance whether the day's count is single-event noise vs actual
-        // cluster activity. cluster_reorgs_24h counts WARN-tier events only.
-        recent.textContent = cluster24h > 0
-            ? `${recent24h} in last 24h · ${cluster24h} in clusters`
-            : `${recent24h} in last 24h`;
+        recent.textContent = `${recent24h} in last 24h · ${cluster24h} cluster `
+            + (cluster24h === 1 ? "warning" : "warnings");
         if (cluster24h >= 1) {
-            // Any cluster event → orange tint; single divergences alone
-            // stay neutral. Card severity tracks rule severity directly.
             card.classList.add("has-recent-reorg-warn");
         }
     } else {

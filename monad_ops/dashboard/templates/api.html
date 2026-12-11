@@ -111,6 +111,10 @@
                         <td>Persisted alerts from SQLite. Filter by severity (<code>warn</code>/<code>critical</code>/<code>info</code>/<code>recovered</code>) or by Foundation colour code (<code>red</code>/<code>orange</code>/<code>green</code>; green covers info and recovered). Either can be combined with an exact <code>rule</code> from an alert row, such as <code>network_layer_signal</code>, <code>assertion</code> or <code>probe:disk_usage</code>. Filters apply before the row limit.</td>
                     </tr>
                     <tr>
+                        <td><code>GET /api/reorg_series?from_ts_ms=&amp;to_ts_ms=</code></td>
+                        <td>Recorded divergence alerts grouped by minute. <code>single</code> counts INFO rows, including events in an ongoing cluster. <code>cluster</code> counts WARN and historical CRITICAL rows.</td>
+                    </tr>
+                    <tr>
                         <td><code>GET /api/reorgs?limit=N</code></td>
                         <td>All observed reorgs (same-block-number, different-block-id events), newest-first. Each row reconstructs both block_ids (<code>before</code> = original observation, <code>after</code> = winning fork) plus the reorged block's metrics.</td>
                     </tr>
@@ -262,6 +266,7 @@ zcat reorg-27868954.jsonl.gz | head -3</code></pre>
                 <li><code>rtp_avg_1m</code>, <code>rtp_avg_5m</code>, <code>rtp_max_1m</code> — retry-rate rolling stats (0–100).</li>
                 <li><code>tps_effective_peak_1m</code>, <code>gas_per_sec_effective_peak_1m</code> — peak per-block throughput, not averaged over idle gaps between blocks.</li>
                 <li><code>reorg_count</code> — recorded pre-finalization block divergences, including saved history when persistence is enabled.</li>
+                <li><code>recent_reorgs_24h</code> — all recorded divergence alerts in the past 24 hours. <code>cluster_reorgs_24h</code> counts only WARN rows in that window. Both queries require persistence and return zero when it is disabled.</li>
                 <li><code>last_reorg_number</code>, <code>last_reorg_old_id</code>, <code>last_reorg_new_id</code> — latest recorded divergence.</li>
                 <li><code>epoch</code> — <code>{number, blocks_in, typical_length, eta_sec}</code>. <code>typical_length</code> is learned empirically from closed epochs.</li>
             </ul>

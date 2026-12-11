@@ -138,12 +138,13 @@ not a config key.
 [rules.reorg]
 cluster_window_sec = 1800
 cluster_threshold = 3
-recent_window_sec = 86400
 ```
 
-`recent_window_sec` is decoupled from the cluster window on purpose: it
-drives the dashboard's "recent reorgs" count, and you want a 24 h
-overview even when no cluster is active.
+The dashboard counts all divergences recorded in the last 24 hours and shows
+how many had WARN severity. One such warning turns the card amber. The chart
+groups events by their recorded severity, so INFO includes the events that
+follow a warning in the same cluster. The dashboard always uses a full day
+for its counters. Older configs may still contain `recent_window_sec`.
 
 ## `reference_lag`
 

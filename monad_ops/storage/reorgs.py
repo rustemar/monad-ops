@@ -32,14 +32,7 @@ class _ReorgQueryMixin:
         return int(row["n"]) if row else 0
 
     def count_cluster_reorgs_since(self, since_ts: float) -> int:
-        """Count cluster-grade reorgs (WARN severity) since ``since_ts``.
-
-        Post-2026-05-03 reframe, the WARN tier on reorgs is reserved for
-        cluster events (≥3 within 30 min) — single divergences are INFO.
-        Surfacing the cluster count alongside the total lets the
-        dashboard distinguish "noisy day" from "actual instability
-        burst" without a second SQL pass per render.
-        """
+        """Count recorded WARN alerts since the cutoff. Ongoing cluster events are INFO."""
         with self._lock:
             row = self._conn.execute(
                 "SELECT COUNT(*) AS n FROM alerts "
@@ -69,11 +62,10 @@ class _ReorgQueryMixin:
         from_ts_ms: int,
         to_ts_ms: int,
     ) -> list[dict]:
-        """Per-minute reorg-event counts split single (info) vs cluster.
+        """Sparse per-minute counts by recorded severity.
 
-        Pre-2026-05-03 critical-tier rows are bucketed as cluster so the
-        chart reflects post-reframe semantics, not historical labels.
-        Only minutes with at least one event are returned (sparse).
+        The single bucket holds all INFO rows, including ongoing cluster events.
+        The cluster bucket holds WARN and historical CRITICAL rows.
         """
         from_sec = from_ts_ms / 1000.0
         to_sec = to_ts_ms / 1000.0

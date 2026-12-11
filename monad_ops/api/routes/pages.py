@@ -86,6 +86,7 @@ def build_router(
                 "asset_version": asset_version,
                 "operator_chain": ctx.config.operator.chain,
                 "validator_id": public_validator_id,
+                "reorg_rule": ctx.config.rules.reorg,
             },
         )
 

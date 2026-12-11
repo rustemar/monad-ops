@@ -153,9 +153,7 @@ class ReorgRuleConfig(BaseModel):
     """
     cluster_window_sec: int = 30 * 60
     cluster_threshold: int = 3
-    # Window used by the dashboard to count "recent reorgs" alongside the
-    # lifetime counter. Decoupled from cluster_window_sec on purpose: the
-    # operator wants a 24h overview even when no cluster is active.
+    # Accepted for compatibility. The dashboard's published 24h counters use a fixed day.
     recent_window_sec: int = 24 * 3600
 
 

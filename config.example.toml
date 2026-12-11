@@ -71,9 +71,6 @@ window = 2
 # pre-finalization re-execution, not a chain rollback.
 cluster_window_sec = 1800
 cluster_threshold = 3
-# Drives the dashboard's "recent reorgs" count. Deliberately decoupled
-# from the cluster window: you want a 24h overview with no cluster open.
-recent_window_sec = 86400
 
 [rules.block_processing_slowdown]
 # Predictive: fires while blocks still flow but median total_us has

@@ -325,11 +325,11 @@
             <div class="card chart" id="chart-reorg-events-card">
                 <div class="card-header">
                     <span class="card-title">pre-finalization divergence events</span>
-                    <span class="card-hint" id="chart-reorg-events-hint">single divergences vs cluster-tier · per-minute · stacked</span>
+                    <span class="card-hint" id="chart-reorg-events-hint">recorded alert severity · per minute</span>
                 </div>
                 <div class="chart-box">
                     <canvas id="chart-reorg-events" role="img"
-                            aria-label="stacked per-minute counts of pre-finalization block-id divergences split into single events and cluster-tier escalations"></canvas>
+                            aria-label="pre-finalization divergences per minute by recorded severity: info, or warning and critical"></canvas>
                 </div>
             </div>
         </section>
@@ -470,9 +470,15 @@
                     the execution layer — observed when the same block number
                     arrives with a different exec-layer id. HotStuff-2 expected
                     behaviour at depth 0–1; the canonical chain finalizes
-                    correctly regardless. Single events are informational; the
-                    card tints amber when ≥3 events land in the last 24h
-                    (cluster threshold).
+                    correctly regardless. The card turns amber if a cluster warning
+                    was recorded in the last 24h. The rule warns when it first sees
+                    {{ reorg_rule.cluster_threshold }} divergence{{ 's' if reorg_rule.cluster_threshold != 1 }} within
+                    {% if reorg_rule.cluster_window_sec % 60 == 0 -%}
+                    {{ reorg_rule.cluster_window_sec // 60 }} min.
+                    {%- else -%}
+                    {{ reorg_rule.cluster_window_sec }} s.
+                    {%- endif %}
+                    Further divergences in the same cluster are recorded as INFO.
                 </div>
             </div>
         </section>

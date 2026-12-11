@@ -43,8 +43,8 @@ from monad_ops.rules.events import AlertEvent, Severity
 @dataclass(slots=True)
 class ReorgRule:
     track_window: int = 2000
-    # Cluster escalation. Default 3 reorgs in 30 minutes promotes a
-    # WARN-tier reorg to CRITICAL. Tuned for testnet's observed baseline:
+    # The first divergence to reach the configured threshold is WARN.
+    # Default 3 in 30 minutes. Tuned for testnet's observed baseline:
     # the 2026-04-19 retrospective post saw 23 reorgs over multi-day
     # windows in 5 distinct clusters — single events were background, the
     # clusters were the actually-notable signal.

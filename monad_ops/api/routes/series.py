@@ -74,9 +74,7 @@ def build_router(ctx: ApiContext) -> APIRouter:
         from_ts_ms: int = Query(..., ge=0),
         to_ts_ms: int = Query(..., ge=0),
     ) -> JSONResponse:
-        """Per-minute reorg event counts split into single (info) vs cluster
-        (warn). Pre-2026-05-03 critical-tier alerts are bucketed as cluster
-        for visualization consistency."""
+        """Recorded divergences per minute: single counts INFO, cluster counts WARN/CRITICAL."""
         if ctx.state.storage is None:
             return JSONResponse({"error": "persistence disabled"}, status_code=503)
         if to_ts_ms <= from_ts_ms:
