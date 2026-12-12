@@ -68,7 +68,7 @@ from monad_ops.rules import (
     VersionRule,
     WaltraceFloodRule,
 )
-from monad_ops.rules.probe_alerts import ProbeAlertRule, open_probe_envelopes
+from monad_ops.rules.probe_alerts import ProbeAlertRule
 from monad_ops.state import State
 from monad_ops.storage import Storage
 from monad_ops.waltrace_capture import capture_waltrace_evidence, waltrace_dir_for
@@ -402,7 +402,7 @@ def _build_http_server(
 
 
 async def _probe_loop(config: Config, state: State, sink: AlertSink) -> None:
-    rule = ProbeAlertRule(open_probe_envelopes(state.recent_alerts(limit=1000)))
+    rule = ProbeAlertRule(state.probe_alert_bootstrap())
     # Run probes immediately, then every 60s.
     while True:
         try:

@@ -9,13 +9,11 @@ import pytest
 
 from monad_ops import cli
 from monad_ops.collector.probes import ProbeResult
-from monad_ops.rules.events import AlertEvent, Severity
+from monad_ops.rules.events import Severity
 
 
 @pytest.mark.asyncio
 async def test_probe_loop_restores_envelope_and_reports_recovery(monkeypatch):
-    history = [AlertEvent(rule="probe:services", key="probe:services",
-                          severity=Severity.WARN, title="t", detail="d")]
     trace = []
     samples = iter([
         [ProbeResult("services", "warn", "warm", {})],
@@ -25,9 +23,9 @@ async def test_probe_loop_restores_envelope_and_reports_recovery(monkeypatch):
     config = SimpleNamespace(node=SimpleNamespace(services=services))
 
     class FakeState:
-        def recent_alerts(self, *, limit):
-            trace.append(("history", limit))
-            return history
+        def probe_alert_bootstrap(self):
+            trace.append(("history",))
+            return {"services": "warn"}
 
         def set_probes(self, results):
             trace.append(("state", results[0].status))
@@ -54,7 +52,7 @@ async def test_probe_loop_restores_envelope_and_reports_recovery(monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         await coroutine
     assert trace == [
-        ("history", 1000),
+        ("history",),
         ("probe", "warn"), ("state", "warn"), ("sleep", 60),
         ("probe", "ok"), ("state", "ok"),
         ("alert", "probe:services", Severity.RECOVERED), ("sleep", 60),
@@ -67,8 +65,8 @@ async def test_probe_loop_logs_failure_and_retries(monkeypatch):
     config = SimpleNamespace(node=SimpleNamespace(services=[]))
 
     class FakeState:
-        def recent_alerts(self, *, limit):
-            return []
+        def probe_alert_bootstrap(self):
+            return {}
 
         def set_probes(self, results):
             trace.append(("state", results[0].status))

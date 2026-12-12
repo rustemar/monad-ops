@@ -6,6 +6,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
+from monad_ops import cli
 from monad_ops.api.app import build_app
 from monad_ops.api.routes import blocks as blocks_api
 from monad_ops.collector.probes import ProbeResult
@@ -33,8 +34,14 @@ def _snapshot(client):
     return response.json()
 
 
-def test_health_restores_warning_outside_bootstrap_tail(storage):
+@pytest.mark.asyncio
+async def test_health_restores_and_recovers_probe_outside_bootstrap_tail(storage, monkeypatch):
+    monkeypatch.setattr(blocks_api, "_STATE_TTL", 0)
     opened_at = int(time.time()) - 60
+    storage.write_alert(AlertEvent(
+        "reference_lag", Severity.CRITICAL, "reference_lag:critical",
+        "Old reference lag", "Previous-process fixture",
+    ), ts=opened_at - 1)
     storage.write_alert(AlertEvent(
         "probe:disk_usage", Severity.WARN, "probe:disk_usage",
         "Probe disk_usage WARN", "Private mount /fixture/private-mount at 91%",
@@ -61,8 +68,28 @@ def test_health_restores_warning_outside_bootstrap_tail(storage):
         }
         history = client.get("/api/alerts/history?limit=500")
         assert history.status_code == 200
-        assert history.json()["count"] == 206
-        assert history.json()["alerts"][-1]["title"] == "Probe disk_usage WARN"
+        assert history.json()["count"] == 207
+        assert history.json()["alerts"][-2]["title"] == "Probe disk_usage WARN"
+
+        class RecordingSink:
+            async def deliver(self, event):
+                await state.add_alert_async(event)
+
+        async def sample(_services):
+            return [ProbeResult("disk_usage", "ok", "Disk free", {})]
+
+        async def stop(_delay):
+            raise asyncio.CancelledError
+
+        cfg = Config(node=NodeConfig(name="fixture"))
+        with monkeypatch.context() as patch:
+            patch.setattr(cli, "run_all_probes", sample)
+            patch.setattr(cli.asyncio, "sleep", stop)
+            with pytest.raises(asyncio.CancelledError):
+                await cli._probe_loop(cfg, state, RecordingSink())
+        assert _snapshot(client)["health_alert"] is None
+        history = client.get("/api/alerts/history?rule=probe:disk_usage").json()["alerts"]
+        assert [row["severity"] for row in history] == ["recovered", "warn"]
 
 
 def test_health_correlates_live_transitions_by_episode(monkeypatch):

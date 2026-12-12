@@ -24,6 +24,7 @@ from monad_ops.collector.version import VersionStatus
 from monad_ops.parser import ConsensusEvent, ConsensusEventKind, ExecBlock
 from monad_ops.rules.enrichment import EnrichmentHealth
 from monad_ops.rules.events import AlertEvent, Severity, code_color_for
+from monad_ops.rules.probe_alerts import open_probe_envelopes
 from monad_ops.rules.reorg import ReorgRule
 from monad_ops.storage import BftBaseFee, BftMinute, Storage, StoredAlert
 
@@ -32,6 +33,7 @@ from monad_ops.storage import BftBaseFee, BftMinute, Storage, StoredAlert
 _BLOCK_BUFFER = 12_000
 # Keep recent alert events for the dashboard's "recent activity" panel.
 _ALERT_BUFFER = 200
+_RECENT_ALERTS_DISPLAY_LIMIT = 10
 _HEALTH_WINDOW_SEC = 24 * 3600
 _REORG_HEALTH_WINDOW_SEC = 2 * 3600
 _HEALTH_HISTORY_ONLY = {"maintenance", "process_restart"}
@@ -544,8 +546,13 @@ class State:
         # title, detail) shape so we rehydrate by value. Extra fields on
         # StoredAlert (id, ts) don't matter for the in-memory buffer.
         with self._lock:
-            for sa in reversed(health_history):
+            # Rules that start cold keep the previous recent restart view.
+            # Probe and WireAuth rules know how to close restored episodes.
+            for sa in stored[-_RECENT_ALERTS_DISPLAY_LIMIT:]:
                 self._track_health_alert(sa, sa.ts)
+            for sa in reversed(health_history):
+                if sa.rule.startswith("probe:") or sa.rule == "network_layer_signal":
+                    self._track_health_alert(sa, sa.ts)
             for sa in stored:
                 self._alerts.append(AlertEvent(
                     rule=sa.rule,
@@ -556,6 +563,17 @@ class State:
                 ))
                 self._alert_ts.append(sa.ts)
         return len(stored)
+
+    def probe_alert_bootstrap(self) -> dict[str, str]:
+        """Restore probe episodes, including fresh warnings behind the recent buffer."""
+        with self._lock:
+            opened = open_probe_envelopes(self._alerts)
+            opened.update(
+                (alert.rule.removeprefix("probe:"), alert.severity.value)
+                for alert, _ in self._health_alerts.values()
+                if alert.rule.startswith("probe:")
+            )
+            return opened
 
     def _track_health_alert(self, alert: AlertEvent | StoredAlert, ts: float) -> None:
         """Apply one alert to header health under the state lock."""
@@ -875,7 +893,9 @@ class State:
 
         now = time.time()
         with self._lock:
-            alerts_tail = list(zip(self._alerts, self._alert_ts, strict=True))[-10:]
+            alerts_tail = list(zip(self._alerts, self._alert_ts, strict=True))[
+                -_RECENT_ALERTS_DISPLAY_LIMIT:
+            ]
             # Some rules emit point events or start with fresh state after a
             # restart. Keep their saved alarms within the existing time bounds.
             self._health_alerts = {
