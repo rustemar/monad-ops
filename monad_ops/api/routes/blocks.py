@@ -97,6 +97,7 @@ def build_router(ctx: ApiContext) -> APIRouter:
                 "reference_local_at_sample": snap.reference_local_at_sample,
                 "maintenance_until": ctx.state.maintenance_until(),
                 "current_alerts": [public_alert(a) for a in snap.current_alerts],
+                "health_alert": public_alert(snap.health_alert) if snap.health_alert else None,
                 "epoch": {
                     "number": snap.epoch_number,
                     "blocks_in": snap.epoch_blocks_in,

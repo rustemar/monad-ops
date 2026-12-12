@@ -749,12 +749,12 @@ const HEALTH_LINKS = {
     disconnected: { href: "/alerts", action: "view alert history" },
 };
 
-function setHealthPill(status) {
+function setHealthPill(status, historyRule) {
     const pill = document.getElementById("health-pill");
     const { tone, href, action } = HEALTH_LINKS[status];
     pill.classList.remove("ok", "warn", "crit");
     if (tone) pill.classList.add(tone);
-    pill.href = href;
+    pill.href = historyRule ? `${href}&rule=${encodeURIComponent(historyRule)}` : href;
     pill.setAttribute("aria-label", `${status} · ${action}`);
     pill.querySelector(".label").textContent = status;
 }
@@ -769,32 +769,21 @@ function updateMaintenancePill(data) {
     pill.hidden = false;
 }
 
-function updateHealth(alerts) {
-    // current_alerts is an append-only buffer; a rule can have e.g. warn
-    // then recovered. Per-rule latest state wins — otherwise an old warn
-    // keeps pinning worst at 2 forever after the rule has recovered.
-    //
-    // Age filter: point-event rules (reorg, assertion) don't emit a
-    // RECOVERED, so without a time bound their last state = CRITICAL
-    // forever and the pill stays red across restarts. Drop events
-    // older than the fresh-incident window before reducing to worst.
-    const nowMs = Date.now();
-    const latestByRule = new Map();
-    for (const a of alerts) {
-        if (!isFreshIncident(a, nowMs)) continue;
-        const key = a.key || a.rule || "_";
-        latestByRule.set(key, a);
+function updateHealth(healthAlert, alerts) {
+    if (healthAlert?.severity === "critical") {
+        setHealthPill("critical");
+        return null;
     }
-    let warning = null;
-    for (const a of latestByRule.values()) {
-        if (a.severity === "critical") {
-            setHealthPill("critical");
-            return null;
-        }
-        if (a.severity === "warn" && (!warning || a.ts_ms >= warning.ts_ms)) warning = a;
+    if (healthAlert?.severity === "warn") {
+        const warning = alerts.findLast(a =>
+            a.rule === healthAlert.rule && a.severity === healthAlert.severity &&
+            a.ts_ms === healthAlert.ts_ms && a.title === healthAlert.title
+        );
+        setHealthPill("warning", warning ? null : healthAlert.rule);
+        return warning;
     }
-    setHealthPill(warning ? "warning" : "healthy");
-    return warning;
+    setHealthPill("healthy");
+    return null;
 }
 
 let _dataStartMs = null;
@@ -892,7 +881,7 @@ async function fetchState() {
 
         updateMaintenancePill(d);
         const alerts = d.current_alerts || [];
-        renderAlerts(alerts, updateHealth(alerts));
+        renderAlerts(alerts, updateHealth(d.health_alert, alerts));
     } catch (e) {
         // AbortError fires when a newer poll superseded this one; not
         // a disconnect — the in-flight request was cancelled by design.

@@ -16,26 +16,41 @@ from collections import deque
 from dataclasses import dataclass
 from threading import Lock
 
+from monad_ops.alerts.sink import envelope_id
 from monad_ops.collector.probes import ProbeResult
 from monad_ops.collector.reference_rpc import ReferenceSample
 from monad_ops.collector.validator_set import ValidatorSetSnapshot
 from monad_ops.collector.version import VersionStatus
 from monad_ops.parser import ConsensusEvent, ConsensusEventKind, ExecBlock
 from monad_ops.rules.enrichment import EnrichmentHealth
-from monad_ops.rules.events import AlertEvent, code_color_for
+from monad_ops.rules.events import AlertEvent, Severity, code_color_for
 from monad_ops.rules.reorg import ReorgRule
-from monad_ops.storage import BftBaseFee, BftMinute, Storage
+from monad_ops.storage import BftBaseFee, BftMinute, Storage, StoredAlert
 
 # Keep ~1 hour of blocks (testnet cadence ~2.5 blk/s → 9000 blocks/hr).
 # Round up for bursty periods.
 _BLOCK_BUFFER = 12_000
 # Keep recent alert events for the dashboard's "recent activity" panel.
 _ALERT_BUFFER = 200
+_HEALTH_WINDOW_SEC = 24 * 3600
+_REORG_HEALTH_WINDOW_SEC = 2 * 3600
+_HEALTH_HISTORY_ONLY = {"maintenance", "process_restart"}
 # Per-minute consensus rollup. 6 hours @ 1 row/min = 360 rows — cheap
 # in memory, comfortably covers the longest "explain that incident"
 # window the dashboard surfaces today (1h chart + 5m KPI both fit).
 _BFT_MINUTE_BUFFER = 360
 _MINUTE_MS = 60_000
+
+
+def _alert_payload(alert: AlertEvent | StoredAlert, ts: float) -> dict:
+    return {
+        "rule": alert.rule,
+        "severity": alert.severity.value,
+        "code_color": code_color_for(alert.severity).value,
+        "title": alert.title,
+        "detail": alert.detail,
+        "ts_ms": int(ts * 1000),
+    }
 
 
 @dataclass
@@ -90,6 +105,7 @@ class Snapshot:
     # and systematically over-reported "local ahead of reference".
     reference_local_at_sample: int | None
     current_alerts: list[dict]
+    health_alert: dict | None
     # Epoch progress. Derived from the monad-bft journal (epoch info
     # isn't advertised via any eth_* RPC method). All four are None
     # until the first successful probe; size/eta are None until we've
@@ -119,6 +135,7 @@ class State:
         # event shape is reusable in tests/rules without a ts field.
         # Always same length as `_alerts` thanks to the single lock.
         self._alert_ts: deque[float] = deque(maxlen=_ALERT_BUFFER)
+        self._health_alerts: dict[tuple[str, str], tuple[AlertEvent | StoredAlert, float]] = {}
         self._probes: dict[str, ProbeResult] = {}
         self._probes_ran_at: float | None = None
         # Version-watch snapshot. Populated by version_loop in cli.py;
@@ -520,10 +537,15 @@ class State:
         if self._storage is None or limit <= 0:
             return 0
         stored = self._storage.load_recent_alerts(limit=limit)
+        health_history = self._storage.load_alerts_range(
+            from_ts=time.time() - _HEALTH_WINDOW_SEC, limit=None,
+        )
         # StoredAlert and AlertEvent share the (rule, severity, key,
         # title, detail) shape so we rehydrate by value. Extra fields on
         # StoredAlert (id, ts) don't matter for the in-memory buffer.
         with self._lock:
+            for sa in reversed(health_history):
+                self._track_health_alert(sa, sa.ts)
             for sa in stored:
                 self._alerts.append(AlertEvent(
                     rule=sa.rule,
@@ -534,6 +556,19 @@ class State:
                 ))
                 self._alert_ts.append(sa.ts)
         return len(stored)
+
+    def _track_health_alert(self, alert: AlertEvent | StoredAlert, ts: float) -> None:
+        """Apply one alert to header health under the state lock."""
+        if alert.rule in _HEALTH_HISTORY_ONLY:
+            return
+        # Point events retain one recent reading per rule. Episode rules can
+        # track independent problems and close each with its own recovery.
+        key = alert.rule if alert.rule in {"reorg", "assertion"} else envelope_id(alert.key)
+        identity = (alert.rule, key)
+        if alert.severity in (Severity.WARN, Severity.CRITICAL):
+            self._health_alerts[identity] = (alert, ts)
+        else:
+            self._health_alerts.pop(identity, None)
 
     # -- writes (from collector) -------------------------------------------
     def add_block(self, block: ExecBlock) -> None:
@@ -567,6 +602,7 @@ class State:
         with self._lock:
             self._alerts.append(alert)
             self._alert_ts.append(ts)
+            self._track_health_alert(alert, ts)
         if self._storage is not None:
             # Pass the same ts we stored in-memory so /api/alerts and
             # /api/alerts/history agree to the millisecond.
@@ -579,6 +615,7 @@ class State:
         with self._lock:
             self._alerts.append(alert)
             self._alert_ts.append(ts)
+            self._track_health_alert(alert, ts)
         if self._storage is not None:
             await asyncio.to_thread(self._storage.write_alert, alert, ts)
         return ts
@@ -836,19 +873,24 @@ class State:
             gas_eff_peak_block.gas_per_sec_effective if gas_eff_peak_block else 0
         ) * 1_000_000
 
+        now = time.time()
         with self._lock:
             alerts_tail = list(zip(self._alerts, self._alert_ts, strict=True))[-10:]
-        current_alerts = [
-            {
-                "rule": a.rule,
-                "severity": a.severity.value,
-                "code_color": code_color_for(a.severity).value,
-                "title": a.title,
-                "detail": a.detail,
-                "ts_ms": int(ts * 1000),
+            # Some rules emit point events or start with fresh state after a
+            # restart. Keep their saved alarms within the existing time bounds.
+            self._health_alerts = {
+                identity: (alert, ts)
+                for identity, (alert, ts) in self._health_alerts.items()
+                if now - ts <= (
+                    _REORG_HEALTH_WINDOW_SEC if alert.rule == "reorg" else _HEALTH_WINDOW_SEC
+                )
             }
-            for a, ts in alerts_tail
-        ]
+            health = max(
+                self._health_alerts.values(),
+                key=lambda item: (item[0].severity is Severity.CRITICAL, item[1]),
+                default=None,
+            )
+        current_alerts = [_alert_payload(a, ts) for a, ts in alerts_tail]
 
         reorg = self._reorg
         reorg_count = reorg.reorg_count if reorg else 0
@@ -918,6 +960,7 @@ class State:
             reference_error=reference_error,
             reference_local_at_sample=reference_local_at_sample,
             current_alerts=current_alerts,
+            health_alert=_alert_payload(*health) if health else None,
             epoch_number=epoch_num,
             epoch_blocks_in=epoch_blocks_in,
             epoch_typical_length=epoch_typical,

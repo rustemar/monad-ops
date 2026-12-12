@@ -224,7 +224,7 @@ class _AlertEnvelopeMixin:
         to_ts: float | None = None,
         rule: str | None = None,
         severity: str | Sequence[str] | None = None,
-        limit: int = 500,
+        limit: int | None = 500,
     ) -> list[StoredAlert]:
         """Filtered historical alert query for the /alerts page.
 
@@ -232,7 +232,7 @@ class _AlertEnvelopeMixin:
         time-window, rule and severity filters. ``severity`` may be one value or
         several (a Foundation colour code maps onto more than one).
         Returns newest-first so the UI can stream rows without a second
-        reverse pass.
+        reverse pass. Internal callers may pass no limit for a complete window.
         """
         where = ["rule != ?"]
         params: list = [_LEGACY_DEPLOY_RULE]
@@ -250,11 +250,13 @@ class _AlertEnvelopeMixin:
             where.append(f"severity IN ({','.join('?' * len(sevs))})")
             params.extend(sevs)
         clause = " AND ".join(where)
-        params.append(max(1, min(int(limit), 5000)))
         sql = (
             "SELECT id, ts, rule, severity, key, title, detail "
-            f"FROM alerts WHERE {clause} ORDER BY id DESC LIMIT ?"
+            f"FROM alerts WHERE {clause} ORDER BY id DESC"
         )
+        if limit is not None:
+            sql += " LIMIT ?"
+            params.append(max(1, min(int(limit), 5000)))
         with self._lock:
             rows = self._conn.execute(sql, params).fetchall()
         return [

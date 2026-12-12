@@ -29,6 +29,8 @@ def test_health_links_follow_the_latest_status(browser, width):
     expired = alert("disk", "warn", "Old disk warning", 86401)
     critical = alert("panic", "critical", "Consensus panic", 30)
     snapshot["current_alerts"] = [expired, warning, newer_warning, recovered]
+    snapshot["health_alert"] = warning
+    historical = list(snapshot["current_alerts"])
     disconnected = False
 
     def serve(route):
@@ -45,10 +47,12 @@ def test_health_links_follow_the_latest_status(browser, width):
         if url.path == "/api/alerts/history":
             params = parse_qs(url.query)
             severity = params.get("severity", [""])[0]
+            rule = params.get("rule", [""])[0]
             floor = int(params.get("from_ts_ms", ["0"])[0])
             rows = [
-                row for row in reversed(snapshot["current_alerts"])
+                row for row in reversed(historical)
                 if (not severity or row["severity"] == severity) and row["ts_ms"] >= floor
+                and (not rule or row["rule"] == rule)
             ]
             route.fulfill(json={"alerts": rows, "count": len(rows)})
             return
@@ -89,7 +93,22 @@ def test_health_links_follow_the_latest_status(browser, width):
         assert history.get_by_text("Old disk warning").count() == 0
         history.close()
 
+        info_rows = [alert("version_watch", "info", f"Version check {n}", n) for n in range(10)]
+        snapshot["current_alerts"] = info_rows
+        historical.extend(info_rows)
+        page.evaluate("fetchState()")
+        assert pill.get_attribute("href") == (
+            "/alerts?severity=warn&window=86400&rule=network_layer_signal"
+        )
+        assert row.count() == 0
+        assert page.locator("#alerts-list li").count() == 10
+        pill.click()
+        page.get_by_text("WireAuth session timeouts").wait_for(timeout=5000)
+        assert page.locator("#alerts-rule").input_value() == "network_layer_signal"
+        page.go_back()
+
         snapshot["current_alerts"].append(critical)
+        snapshot["health_alert"] = critical
         page.evaluate("Promise.all([fetchState(), fetchIncidents()])")
         assert pill.get_attribute("href") == "/alerts?severity=critical"
         assert row.count() == 0
@@ -100,12 +119,16 @@ def test_health_links_follow_the_latest_status(browser, width):
         assert urlsplit(page.url).path == "/"
 
         cleared = alert("network_layer_signal", "recovered", "WireAuth recovered", 10)
-        snapshot["current_alerts"] = [expired, warning, newer_warning, recovered, cleared]
+        restart = alert("process_restart", "warn", "Service restart detected", 8)
+        snapshot["current_alerts"] = [expired, warning, newer_warning, recovered, cleared, restart]
+        snapshot["health_alert"] = None
         page.evaluate("fetchState()")
         assert pill.get_attribute("href") == "/alerts"
         assert pill.locator(".label").text_content() == "healthy"
+        assert "Service restart detected" in page.locator("#alerts-list").inner_text()
 
         snapshot["current_alerts"] = [warning]
+        snapshot["health_alert"] = warning
         page.evaluate("fetchState()")
         assert pill.get_attribute("href") == "/alerts?severity=warn&window=86400"
         disconnected = True
