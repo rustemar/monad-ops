@@ -1410,7 +1410,8 @@ async function fetchBlocks() {
         if (!r.ok) throw new Error(r.statusText);
         const d = await r.json();
         _chartsCache.set(key, { at: Date.now(), payload: d });
-        _applyChartPayload(d);
+        // A cached range can render without replacing this in-flight fetch.
+        if (_chartWindow().key === key) _applyChartPayload(d);
     } catch (e) { /* swallow; next tick retries (AbortError too — already replaced) */ }
 }
 
@@ -1480,7 +1481,11 @@ async function fetchBaseFeeSeries() {
 // renders a polyline + filled area into the target element.
 function _renderSparkline(elId, values) {
     const el = document.getElementById(elId);
-    if (!el || !values.length) return;
+    if (!el) return;
+    if (!values.length) {
+        el.replaceChildren();
+        return;
+    }
     const n = values.length;
     const min = Math.min(...values);
     const max = Math.max(...values);
@@ -1530,7 +1535,6 @@ function _applyChartPayload(d) {
     const autoRefresh = _chartMode === "preset" || _chartMode === "custom_live";
     if (toolbarHint) toolbarHint.classList.toggle("frozen", !autoRefresh);
 
-    if (!bins.length) return;
     drawRtp(bins);
     drawTx(bins);
     drawExec(bins);
@@ -1538,10 +1542,9 @@ function _applyChartPayload(d) {
     // Sparklines (G5) — last N bins for inline KPI trends.
     const tail = bins.slice(-60);
     _renderSparkline("spark-rtp", tail.map(b => b.rtp_avg ?? 0));
-    _renderSparkline("spark-tx", tail.map(b => b.tx_avg ?? 0));
+    _renderSparkline("spark-tx", tail.map(b => b.tx ?? 0));
 
-    // Update the bft chart hint with the same range label so all four
-    // charts read as one period.
+    // Keep the consensus and fee captions aligned with the selected range.
     const vtpHint = document.getElementById("chart-vtp-hint");
     if (vtpHint) vtpHint.textContent =
         `share of consensus rounds closed by TimeoutCertificate · per-minute · ${rangeLabel}`;
