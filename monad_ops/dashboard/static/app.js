@@ -2548,20 +2548,22 @@ function renderProbes(results, ranAt) {
     }).join("");
 }
 
+let versionRequest = 0;
 async function fetchVersion() {
+    const request = ++versionRequest;
     try {
         const r = await pollFetch("version", "/api/version");
         if (!r.ok) throw new Error(r.statusText);
         const d = await r.json();
+        if (request !== versionRequest) return;
         renderVersion(d);
-        _versionLatest = d;
-    } catch (e) { /* swallow */ }
+        if (_popup.currentKind === "version") _renderVersionPopup(d);
+    } catch (e) {
+        if (request === versionRequest && _popup.currentKind === "version") {
+            _popupError("failed to load detail — try again");
+        }
+    }
 }
-
-// Cached so openPopup("version") can render immediately from the same
-// payload the tile last saw, without re-fetching. Refreshed by every
-// fetchVersion tick.
-let _versionLatest = null;
 
 function renderVersion(d) {
     const row = document.getElementById("version-row");
@@ -3106,8 +3108,6 @@ fetchBaseFeeSeries();
 fetchContracts();
 fetchIncidents();
 fetchProbes();
-fetchVersion();
-fetchValidatorSet();
 fetchEnrichment();
 fetchChanges();
 fetchRecoveryPath();
@@ -3300,11 +3300,9 @@ if (_copyLinkBtn) {
     window.addEventListener("resize", hide);
 })();
 
-// ---- detail popup (block / contract / reorg) -------------------------
-// Shared modal shell declared in index.html. Renders three payload kinds
-// with shared shell CSS, separate render functions. Deep-linkable via
-// ?block=N / ?contract=0x… / ?reorg=N so a Discord link can land on a
-// specific block in context.
+// ---- detail popup ---------------------------------------------------
+// The two global tiles use fixed query values instead of a block or address.
+const TILE_POPUPS = new Map([["version", "node"], ["validator-set", "set"]]);
 
 const MONADSCAN_BASE = "https://testnet.monadscan.com";
 const MONADVISION_BASE = "https://testnet.monadvision.com";
@@ -3340,26 +3338,14 @@ function _popupInit() {
         if (e.key === "Escape") { e.stopPropagation(); closePopup(); }
     });
 
-    // Version tile is global (no key) — open the popup with a sentinel.
-    const versionRow = document.getElementById("version-row");
-    if (versionRow) {
-        versionRow.addEventListener("click", () => openPopup("version", "node"));
-        versionRow.addEventListener("keydown", (e) => {
+    for (const [kind, key] of TILE_POPUPS) {
+        const row = document.getElementById(`${kind}-row`);
+        if (!row) continue;
+        row.addEventListener("click", () => openPopup(kind, key));
+        row.addEventListener("keydown", (e) => {
             if (e.key === "Enter" || e.key === " ") {
                 e.preventDefault();
-                openPopup("version", "node");
-            }
-        });
-    }
-
-    // Validator-set tile — same pattern as the version tile.
-    const validatorSetRow = document.getElementById("validator-set-row");
-    if (validatorSetRow) {
-        validatorSetRow.addEventListener("click", () => openPopup("validator-set", "set"));
-        validatorSetRow.addEventListener("keydown", (e) => {
-            if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                openPopup("validator-set", "set");
+                openPopup(kind, key);
             }
         });
     }
@@ -3426,24 +3412,21 @@ function _readPopupFromURL() {
     if (c && /^0x[0-9a-fA-F]{40}$/.test(c)) return { kind: "contract", key: c.toLowerCase() };
     const r = q.get("reorg");
     if (r && /^\d+$/.test(r)) return { kind: "reorg", key: parseInt(r, 10) };
-    return null;
+    // Older links could accumulate both tile parameters. Restore the last one.
+    let tile = null;
+    for (const [kind, key] of q) {
+        if (TILE_POPUPS.get(kind) === key) tile = { kind, key };
+    }
+    return tile;
 }
 
 function _writePopupToURL(kind, key) {
-    const q = new URLSearchParams(window.location.search);
-    // Clear all three — only one popup at a time.
-    q.delete("block"); q.delete("contract"); q.delete("reorg");
-    if (kind && key != null) q.set(kind, String(key));
-    const url = `${window.location.pathname}${q.toString() ? "?" + q.toString() : ""}${window.location.hash || ""}`;
-    window.history.pushState({}, "", url);
-}
-
-function _clearPopupFromURL() {
-    const q = new URLSearchParams(window.location.search);
-    if (!q.has("block") && !q.has("contract") && !q.has("reorg")) return;
-    q.delete("block"); q.delete("contract"); q.delete("reorg");
-    const url = `${window.location.pathname}${q.toString() ? "?" + q.toString() : ""}${window.location.hash || ""}`;
-    window.history.pushState({}, "", url);
+    const url = new URL(window.location.href);
+    for (const name of ["block", "contract", "reorg", ...TILE_POPUPS.keys()]) {
+        url.searchParams.delete(name);
+    }
+    if (kind && key != null) url.searchParams.set(kind, String(key));
+    if (url.href !== window.location.href) window.history.pushState({}, "", url);
 }
 
 async function openPopup(kind, key, opts = {}) {
@@ -3497,12 +3480,7 @@ async function openPopup(kind, key, opts = {}) {
             if (!r.ok) throw new Error(r.statusText);
             _renderReorgPopup(await r.json());
         } else if (kind === "version") {
-            // The tile already has the data from the last fetchVersion
-            // tick. Re-fetch on open so a viewer who lands directly on
-            // ?popup=version (deep link) gets a fresh payload too.
-            const r = await fetch("/api/version", { signal });
-            if (!r.ok) throw new Error(r.statusText);
-            _renderVersionPopup(await r.json());
+            await fetchVersion();
         } else if (kind === "validator-set") {
             await fetchValidatorSet();
         } else {
@@ -3530,7 +3508,7 @@ function _closePopupDOM() {
 function closePopup() {
     if (!_popup.root || _popup.root.classList.contains("hidden")) return;
     _closePopupDOM();
-    _clearPopupFromURL();
+    _writePopupToURL(null, null);
 }
 
 function _popupError(msg) {
@@ -4115,7 +4093,9 @@ document.addEventListener("DOMContentLoaded", () => {
     _popupInit();
     _wirePopupTriggers();
     _wireKpiSubBlockClicks();
-    // Auto-open from query param.
+    // A linked tile fetches its own snapshot for both the row and the popup.
     const p = _readPopupFromURL();
+    if (p?.kind !== "version") fetchVersion();
+    if (p?.kind !== "validator-set") fetchValidatorSet();
     if (p) openPopup(p.kind, p.key, { skipPush: true });
 });
