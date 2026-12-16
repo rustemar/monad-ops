@@ -770,11 +770,11 @@ async def _cmd_run(args: argparse.Namespace) -> int:
             log.warning("epoch.backfill_failed", exc=str(e))
 
     async def epoch_loop():
-        # Light sidecar. Scans the last 30s of monad-bft every 15s for
+        # Scan the monad-bft journal tail every 15s for
         # the latest (block_seq_num, block_epoch) tuple. Each successful
         # reading feeds State.observe_epoch which accretes epoch spans
-        # and lets snapshot() compute progress. Failures are soft — the
-        # dashboard shows "—" until the next round.
+        # and lets snapshot() compute progress. Missed probes preserve
+        # the last epoch position while its time estimate expires.
         # Kick the backfill in a detached task so the live probe can
         # start filling in the current-epoch number immediately.
         asyncio.create_task(epoch_backfill_task(), name="epoch_backfill")
@@ -786,7 +786,7 @@ async def _cmd_run(args: argparse.Namespace) -> int:
             try:
                 sample = await probe_epoch()
                 if sample.error is None:
-                    state.observe_epoch(sample.epoch, sample.seq_num)
+                    state.observe_epoch(sample.epoch, sample.seq_num, checked_ms=sample.checked_ms)
                     if not first_probe_resolved:
                         first_probe_resolved = True
                         if state._carried_current_epoch != sample.epoch:

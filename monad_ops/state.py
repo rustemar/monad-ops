@@ -166,6 +166,10 @@ class State:
         # the epoch probe. We learn typical epoch length empirically so
         # no magic constant has to track upstream chain config changes.
         self._epochs: dict[int, tuple[int, int]] = {}
+        # A journal tail can repeatedly return the same old sequence.
+        # Only the live probe can establish that consensus is advancing.
+        self._live_epoch_tip: tuple[int, int] | None = None
+        self._epoch_advanced_ms: int | None = None
         # A timed-out/failed history prefix can end inside an epoch.
         # Independent live observations may supply its newer neighbor,
         # but do not prove this truncated span is a complete size sample.
@@ -254,8 +258,11 @@ class State:
         self._observe_epoch_batch(observations, incomplete_tail=incomplete_tail)
         return incomplete_tail
 
-    def observe_epoch(self, epoch: int, seq_num: int) -> None:
+    def observe_epoch(self, epoch: int, seq_num: int, *, checked_ms: int | None = None) -> None:
         """Record an (epoch, seq_num) observation from the bft probe.
+
+        Only live probes supply checked_ms. A historical seed may extend
+        the observed span without refreshing the next-epoch estimate.
 
         Expands the known range for this epoch; the typical-length
         calculation below uses any epoch that is already bracketed by
@@ -267,10 +274,11 @@ class State:
         """
         if epoch <= 0 or seq_num <= 0:
             return
-        self._observe_epoch_batch([(seq_num, epoch)])
+        self._observe_epoch_batch([(seq_num, epoch)], checked_ms=checked_ms)
 
     def _observe_epoch_batch(
         self, observations: list[tuple[int, int]], *, incomplete_tail: int | None = None,
+        checked_ms: int | None = None,
     ) -> None:
         """Merge a batch atomically, then learn and persist only its final view."""
         live_typical: int | None = None
@@ -289,6 +297,13 @@ class State:
                 if epoch <= 0 or seq_num <= 0:
                     continue
                 observed = True
+                if checked_ms is not None:
+                    tip = self._live_epoch_tip
+                    if tip is None:
+                        self._live_epoch_tip = (epoch, seq_num)
+                    elif epoch >= tip[0] and seq_num > tip[1]:
+                        self._live_epoch_tip = (epoch, seq_num)
+                        self._epoch_advanced_ms = checked_ms
                 prev = epochs.get(epoch)
                 if prev is None:
                     # Honour carry only for the same epoch and a first
@@ -442,7 +457,9 @@ class State:
         local_per_min = round(local_timeouts / n_minutes, 2) if n_minutes else 0.0
         return timeout_pct, local_per_min, rounds_total, local_timeouts
 
-    def _epoch_progress(self) -> tuple[int | None, int | None, int | None, float | None]:
+    def _epoch_progress(
+        self, bps_1m: float = 0.0,
+    ) -> tuple[int | None, int | None, int | None, float | None]:
         """Snapshot helper: (epoch, blocks_in, typical_length, eta_sec).
 
         ``typical_length`` is the median size of *fully-bracketed* epochs:
@@ -458,7 +475,7 @@ class State:
         placeholder rather than a misleading bar.
 
         ``eta_sec`` is a linear projection off `blocks_per_sec_1m`,
-        returned only when we have a typical_length to compare against.
+        valid only if the live epoch tip advanced within that same minute.
         """
         with self._lock:
             if not self._epochs:
@@ -468,6 +485,12 @@ class State:
                 return None, None, None, None
             current_epoch = max(self._epochs)
             first, last = self._epochs[current_epoch]
+            advanced_ms = self._epoch_advanced_ms
+            fresh = (
+                self._live_epoch_tip == (current_epoch, last)
+                and advanced_ms is not None
+                and 0 <= int(time.time() * 1000) - advanced_ms < _MINUTE_MS
+            )
             blocks_in = last - first + 1
             epochs_set = set(self._epochs)
             bracketed_sizes = [
@@ -487,7 +510,10 @@ class State:
             # arrives. Avoids the empty progress bar after a restart
             # that crossed an epoch boundary.
             typical = carried
-        return current_epoch, blocks_in, typical, None  # eta filled at snapshot time
+        eta = None
+        if fresh and typical is not None and typical > blocks_in and bps_1m > 0.1:
+            eta = (typical - blocks_in) / bps_1m
+        return current_epoch, blocks_in, typical, eta
 
     @property
     def storage(self) -> Storage | None:
@@ -934,16 +960,7 @@ class State:
         reference_error = ref.error if ref else None
         reference_local_at_sample = ref.local_at_sample if ref else None
 
-        # Epoch progress. Derived in a helper so the lock scope stays
-        # small; ETA is projected here using the same bps_1m we just
-        # computed for the rest of the throughput numbers.
-        epoch_num, epoch_blocks_in, epoch_typical, _ = self._epoch_progress()
-        epoch_eta_sec: float | None = None
-        if (epoch_typical is not None and epoch_blocks_in is not None
-                and bps_1m > 0.1):
-            remaining = epoch_typical - epoch_blocks_in
-            if remaining > 0:
-                epoch_eta_sec = remaining / bps_1m
+        epoch_num, epoch_blocks_in, epoch_typical, epoch_eta_sec = self._epoch_progress(bps_1m)
 
         # Consensus / validator-timeout health over the same 5m window
         # the dashboard uses for retry_pct trends. Foundation's headline

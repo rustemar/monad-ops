@@ -268,7 +268,7 @@ zcat reorg-27868954.jsonl.gz | head -3</code></pre>
                 <li><code>reorg_count</code> — recorded pre-finalization block divergences, including saved history when persistence is enabled.</li>
                 <li><code>recent_reorgs_24h</code> — all recorded divergence alerts in the past 24 hours. <code>cluster_reorgs_24h</code> counts only WARN rows in that window. Both queries require persistence and return zero when it is disabled.</li>
                 <li><code>last_reorg_number</code>, <code>last_reorg_old_id</code>, <code>last_reorg_new_id</code> — latest recorded divergence.</li>
-                <li><code>epoch</code> — <code>{number, blocks_in, typical_length, eta_sec}</code>. <code>typical_length</code> is learned empirically from closed epochs.</li>
+                <li><code>epoch</code> — <code>{number, blocks_in, typical_length, eta_sec}</code>. <code>typical_length</code> is learned empirically from closed epochs. The next epoch estimate (<code>eta_sec</code>) requires a live consensus sequence advance within the last minute and a usable block rate. Otherwise it is <code>null</code>.</li>
             </ul>
 
             <h3 class="api-section"><code>/api/window_summary</code> (aggregate tier)</h3>

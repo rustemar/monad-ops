@@ -298,3 +298,39 @@ def test_observe_epoch_persists_current_epoch_and_first_seq() -> None:
     s.observe_epoch(epoch=589, seq_num=29_404_927)
     s.observe_epoch(epoch=589, seq_num=29_452_500)
     storage.put_epoch_position.assert_called_once_with(589, 29_404_927)
+
+
+def test_eta_requires_live_epoch_progress_even_when_execution_continues(monkeypatch):
+    from monad_ops.parser import ExecBlock
+
+    now = 1700000000
+    monkeypatch.setattr("monad_ops.state.time.time", lambda: now)
+    state = State()
+    state.observe_epoch_history([(100, 1), (101, 2), (200, 2), (201, 3)], complete=True)
+
+    def advance_head(first):
+        for i in range(60):
+            state.add_block(ExecBlock(
+                block_number=first + i, timestamp_ms=(now - 59 + i) * 1000, block_id="x",
+                tx_count=0, retried=0, retry_pct=0, state_reset_us=0, tx_exec_us=0,
+                commit_us=0, total_us=0, tps_effective=0, tps_avg=0, gas_used=0,
+                gas_per_sec_effective=0, gas_per_sec_avg=0, active_chunks=0, storage_cache_size=0,
+            ))
+
+    advance_head(143)
+    assert state.snapshot().epoch_eta_sec is None
+    state.observe_epoch(3, 202, checked_ms=now * 1000)
+    assert state.snapshot().epoch_eta_sec is None
+    state.observe_epoch(3, 203, checked_ms=now * 1000)
+    assert state.snapshot().epoch_eta_sec == 97
+    now += 61
+    advance_head(203)
+    state.observe_epoch(3, 203, checked_ms=now * 1000)
+    assert state.snapshot().epoch_eta_sec is None
+    state.observe_epoch(3, 201)  # fast seed
+    state.observe_epoch_history([(240, 3)], complete=True)
+    stale = state.snapshot()
+    assert stale.blocks_per_sec_1m == 1
+    assert (stale.epoch_number, stale.epoch_blocks_in, stale.epoch_eta_sec) == (3, 40, None)
+    state.observe_epoch(3, 262, checked_ms=now * 1000)
+    assert state.snapshot().epoch_eta_sec == 38

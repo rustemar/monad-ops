@@ -108,3 +108,81 @@ def test_late_version_response_does_not_replace_validator_set(dashboard):
     held[0].fulfill(json={"enabled": True, "status": "up_to_date", "installed": "2.0.0"})
     expect(page.locator("#version-line")).to_have_text("2.0.0")
     expect(popup).to_contain_text("190 / 200")
+
+
+def test_validator_timing_tracks_epoch_changes_and_recovers(dashboard):
+    from playwright.sync_api import expect
+
+    page = dashboard
+    page.set_viewport_size({"width": 320, "height": 800})
+    snapshot = {
+        "enabled": True, "status": "ok", "epoch": 17, "finalized_block": 12345,
+        "checked_at": 1700000000, "in_epoch_delay": False,
+        "operator": {"id": "42", "active": True, "weight_wei": "1000000000000000000"},
+    }
+    epoch = {"number": 17, "blocks_in": 25000, "typical_length": 50000, "eta_sec": 7420}
+    state = {"epoch": epoch, "last_block_age_sec": 1}
+    online = True
+
+    def serve_state(route):
+        if online:
+            route.fulfill(json=state)
+        else:
+            route.fulfill(status=503, body="Unavailable")
+
+    page.route("**/api/state", serve_state)
+    page.route("**/api/validator_set", lambda route: route.fulfill(json=snapshot))
+    page.goto(BASE + "&validator-set=set")
+    popup = page.locator("#detail-popup")
+    note = page.locator("#popup-epoch-timing")
+    expect(popup).to_contain_text("Validator #42 · Active")
+    expect(popup).to_contain_text("Finalized block 12,345")
+    expect(popup).to_contain_text("Checked")
+    expect(note).to_contain_text("~2h 3m")
+    expect(popup).not_to_contain_text("5.5h")
+    assert note.evaluate("e => e.scrollWidth <= e.clientWidth")
+
+    epoch.update(number=18, blocks_in=1, eta_sec=14999)
+    page.evaluate("fetchState()")
+    expect(note).to_contain_text("Epoch 18")
+    expect(note).to_contain_text("snapshot")
+    expect(note).not_to_contain_text("~")
+    expect(popup).to_contain_text("Epoch 17 · Finalized block 12,345")
+    snapshot.update(epoch=18, finalized_block=35212, in_epoch_delay=True)
+    page.evaluate("fetchValidatorSet()")
+    expect(note).to_contain_text("Handover")
+    expect(note).not_to_contain_text("~")
+
+    snapshot["in_epoch_delay"] = False
+    page.evaluate("fetchValidatorSet()")
+    expect(note).to_contain_text("~4h 9m")
+    online = False
+    page.evaluate("fetchState()")
+    expect(note).to_contain_text("unavailable")
+    expect(note).not_to_contain_text("~")
+    expect(popup).to_contain_text("Finalized block 35,212")
+    online = True
+    page.evaluate("fetchState()")
+    expect(note).to_contain_text("~4h 9m")
+
+    for age in (3, None):
+        state["last_block_age_sec"] = age
+        page.evaluate("fetchState()")
+        expect(note).to_contain_text("unavailable")
+        expect(page.locator("#k-epoch-sub")).not_to_contain_text("to next epoch")
+    state["last_block_age_sec"] = 1
+    page.evaluate("fetchState()")
+    expect(page.locator("#k-epoch-sub")).to_contain_text("~4h 9m to next epoch")
+
+    for bad in ({"number": 17}, {"eta_sec": None}, {"eta_sec": -60},
+                {"typical_length": None}, {"blocks_in": 50001}):
+        state["epoch"] = epoch | bad
+        page.evaluate("fetchState()")
+        expect(note).not_to_contain_text("~")
+    state["epoch"] = epoch
+    page.evaluate("fetchState()")
+    expect(note).to_contain_text("~4h 9m")
+    page.route("**/api/validator_set", lambda route: route.fulfill(status=503))
+    page.evaluate("fetchValidatorSet()")
+    expect(popup).to_contain_text("Membership unknown")
+    expect(popup).not_to_contain_text("~4h 9m")

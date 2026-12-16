@@ -21,9 +21,7 @@ const PROBES_INTERVAL = 15000;
 // so a fresh apt-repo publication is picked up within a minute of the
 // next hourly probe tick instead of waiting for a tab reload.
 const VERSION_INTERVAL = 60000;
-// validator_set loop runs every 5 min server-side (snapshot changes per
-// epoch ~5.5h on testnet). 60s client poll keeps the tile fresh after
-// any restart-driven cache miss without flooding the server.
+// The staking snapshot refreshes independently of the live epoch feed.
 const VALIDATOR_SET_INTERVAL = 60000;
 // enrichment_health samples the worker once a minute server-side, so a
 // faster client poll would only re-read the same verdict.
@@ -870,7 +868,7 @@ async function fetchState() {
         // Chain integrity panel — reorg counter + last-reorg details.
         updateIntegrity(d);
         // Epoch progress card.
-        updateEpoch(d.epoch || null);
+        updateEpoch(d.epoch || null, d.last_block_age_sec);
 
         // Reference-RPC lag — distinguishes local-stall from network-halt.
         updateLag(d);
@@ -889,6 +887,7 @@ async function fetchState() {
         setHealthPill("disconnected");
         document.getElementById("current-warning")?.removeAttribute("id");
         updateLastBlockAge(null);
+        updateEpoch(null);
         setLagVal("lag-delta", "—", "val-unknown");
         document.getElementById("lag-sub").textContent = "Comparison unavailable · dashboard disconnected";
     }
@@ -1906,7 +1905,18 @@ function updateLag(d) {
     }
 }
 
-function updateEpoch(ep) {
+function epochEstimate(ep) {
+    if (!Number.isSafeInteger(ep?.blocks_in) || ep.blocks_in < 0 ||
+        !Number.isSafeInteger(ep.typical_length) || ep.typical_length <= ep.blocks_in ||
+        !Number.isFinite(ep.eta_sec) || ep.eta_sec <= 0) return null;
+    return _fmtEta(ep.eta_sec);
+}
+
+let observedEpoch = null;
+function updateEpoch(ep, blockAge) {
+    // A slow or missing head makes a rate-based boundary estimate unreliable.
+    observedEpoch = classifyBlockAge(blockAge) === "val-ok" ? ep : null;
+    updateValidatorTiming();
     const num = document.getElementById("k-epoch");
     const sub = document.getElementById("k-epoch-sub");
     const bar = document.getElementById("k-epoch-bar");
@@ -1927,8 +1937,7 @@ function updateEpoch(ep) {
         const clampedPct = Math.max(0, Math.min(100, rawPct));
         bar.style.width = `${clampedPct.toFixed(1)}%`;
         if (progress) progress.setAttribute("aria-valuenow", String(Math.round(clampedPct)));
-        const eta = ep.eta_sec;
-        const etaStr = eta != null ? _fmtEta(eta) : null;
+        const etaStr = epochEstimate(observedEpoch);
         // Overrun: blocks_in exceeded the typical length. Either a live
         // outlier epoch or a still-skewed median (e.g. only one bracketed
         // sample so far). Show "running long" instead of a phantom 100%
@@ -3899,13 +3908,37 @@ function _renderVersionPopup(d) {
 }
 
 // ---- popup render: active validator set ------------------------------
+function validatorEpochNote(snapshot, live) {
+    const unavailable = "Next epoch estimate unavailable";
+    if (!Number.isSafeInteger(snapshot.epoch) || snapshot.epoch < 0 ||
+        !Number.isSafeInteger(snapshot.finalized_block) || snapshot.finalized_block < 0) {
+        return unavailable;
+    }
+    if (Number.isSafeInteger(live?.number) && live.number > snapshot.epoch) {
+        return `Epoch ${live.number} has started. Waiting for a new validator snapshot.`;
+    }
+    if (snapshot.in_epoch_delay) return "Handover in progress at the snapshot block";
+    const estimate = live?.number === snapshot.epoch ? epochEstimate(live) : null;
+    return estimate ? `Next epoch in ~${estimate} at the current block rate` : unavailable;
+}
+
+// The staking and state responses can arrive in either order. Update the
+// estimate without rebuilding the popup or resetting its scroll position.
+let validatorSnapshot = null;
+function updateValidatorTiming() {
+    const note = document.getElementById("popup-epoch-timing");
+    if (!note) return;
+    const message = validatorEpochNote(validatorSnapshot, observedEpoch);
+    if (note.textContent !== message) note.textContent = message;
+}
+
 function _renderValidatorSetPopup(d) {
+    validatorSnapshot = d;
     _popup.body.className = "popup-body";
     _popup.title.textContent = "Active validator set";
-    const checkedLabel = d.checked_at
-        ? `${_fmtLocal(d.checked_at * 1000)} ${_tzShort} · ${fmtSince(d.checked_at * 1000)}`
-        : "not checked yet";
-    _popup.sub.textContent = `staking precompile · ${checkedLabel}`;
+    _popup.sub.textContent = d.checked_at
+        ? `Checked ${_fmtLocal(d.checked_at * 1000)} ${_tzShort}`
+        : "Check time unavailable";
 
     let summaryBody;
     if (!d.enabled) {
@@ -3918,13 +3951,14 @@ function _renderValidatorSetPopup(d) {
         const floorMon = _fmtMonFromWei(d.lowest_active_stake_wei);
         const floorTxt = floorMon != null ? `${fmtCompact(floorMon)} MON` : "—";
         const epochTxt = d.epoch != null ? String(d.epoch) : "—";
-        const epochDelayHint = d.in_epoch_delay
-            ? `<div class="pk-sub">epoch boundary delay flag set</div>` : "";
+        const block = Number.isSafeInteger(d.finalized_block) && d.finalized_block >= 0
+            ? fmtInt(d.finalized_block) : "unknown";
         summaryBody = `
+            <div class="pk-interpret" id="popup-epoch-timing"></div>
             <div class="pk-grid">
-                <div class="pk-cell"><div class="pk-label">epoch</div>
+                <div class="pk-cell"><div class="pk-label">snapshot epoch</div>
                     <div class="pk-val">${escapeHTML(epochTxt)}</div>
-                    ${epochDelayHint}</div>
+                    <div class="pk-sub">finalized block ${block}</div></div>
                 <div class="pk-cell"><div class="pk-label">consensus / cap</div>
                     <div class="pk-val">${cons} / ${cap}</div>
                     <div class="pk-sub">validators selected this epoch</div></div>
@@ -3956,9 +3990,10 @@ function _renderValidatorSetPopup(d) {
     `;
 
     renderValidatorOperator(document.getElementById("popup-validator-operator"), d);
+    updateValidatorTiming();
 
     _popup.foot.innerHTML = `
-        <span class="foot-note">snapshot changes on epoch boundaries (~5.5h on testnet) · selectors documented at docs.monad.xyz/reference/staking/api</span>
+        <span class="foot-note">The boundary block selects the next validator set. It takes effect when the next epoch starts. <a href="https://docs.monad.xyz/reference/staking/api" target="_blank" rel="noopener noreferrer">Staking API ↗</a></span>
     `;
 }
 
